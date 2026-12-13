@@ -7,6 +7,7 @@ import {
     c4State,
     TORSO_RADIUS,
     FOOTSTEP_LISTEN_RADIUS,
+    APOCALYPSE_ABILITY_META,
     getAWPScopeConfig,
     rnd,
     normalizeAngle,
@@ -679,6 +680,9 @@ function escapeActiveFire(bot, dt) {
             escapeSpeed *= getAWPScopeConfig(bot.scopeLevel, bot.isBot).moveSpeedMult;
         }
         const adrenalineActive = (bot.adrenalineUntil || 0) > world.gameTime;
+        if (adrenalineActive) {
+            escapeSpeed *= (APOCALYPSE_ABILITY_META.ADRENALINE.speedMult || 1.50);
+        }
         if (bot.tagTimer > 0 && !adrenalineActive) {
             const recoveryFactor = 1.0 - (bot.tagTimer / 1.0);
             const currentTagMult = bot.tagSlowMult + (1.0 - bot.tagSlowMult) * recoveryFactor;
@@ -773,6 +777,9 @@ export function moveBotWithSliding(bot, angle, speed, dt, autoAim = false) {
         speed *= getAWPScopeConfig(bot.scopeLevel, bot.isBot).moveSpeedMult;
     }
     const adrenalineActive = (bot.adrenalineUntil || 0) > world.gameTime;
+    if (adrenalineActive) {
+        speed *= (APOCALYPSE_ABILITY_META.ADRENALINE.speedMult || 1.50);
+    }
     if (bot.tagTimer > 0 && !adrenalineActive) {
         const recoveryFactor = 1.0 - (bot.tagTimer / 1.0);
         const currentTagMult = bot.tagSlowMult + (1.0 - bot.tagSlowMult) * recoveryFactor;
@@ -853,19 +860,36 @@ export function moveBotWithSliding(bot, angle, speed, dt, autoAim = false) {
         speed *= (1 - tClose * (1 - minFactor));
     }
 
+    // Apply bounded deflection from teammate separation & wall repulsion so opposing vectors never spin finalAngle 180 deg
+    const desiredMoveAngle = finalAngle;
+    const baseCos = Math.cos(desiredMoveAngle);
+    const baseSin = Math.sin(desiredMoveAngle);
+    let steerX = baseCos;
+    let steerY = baseSin;
+
     if (sepX !== 0 || sepY !== 0) {
-        finalAngle = Math.atan2(
-            Math.sin(finalAngle) + sepY,
-            Math.cos(finalAngle) + sepX
-        );
+        const sepScale = (bot.isHoldingCrossfire || bot.isADPeeking) ? 0.45 : 0.65;
+        const sepMag = Math.hypot(sepX, sepY);
+        const clampedSep = Math.min(0.75, sepMag * sepScale);
+        steerX += (sepX / sepMag) * clampedSep;
+        steerY += (sepY / sepMag) * clampedSep;
     }
 
     const repulsion = getWallRepulsionVector(bot.x, bot.y, bot.radius);
     if (repulsion.pushX !== 0 || repulsion.pushY !== 0) {
-        finalAngle = Math.atan2(
-            Math.sin(finalAngle) + repulsion.pushY * 0.85,
-            Math.cos(finalAngle) + repulsion.pushX * 0.85
-        );
+        // Only apply wall repulsion when moving toward the wall; ignore when moving cleanly away or holding parallel
+        const repDot = baseCos * repulsion.pushX + baseSin * repulsion.pushY;
+        if (repDot < 0.25) {
+            steerX += repulsion.pushX * 0.45;
+            steerY += repulsion.pushY * 0.45;
+        }
+    }
+
+    if (Math.hypot(steerX, steerY) > 0.15) {
+        const steeredAngle = Math.atan2(steerY, steerX);
+        const maxDeflect = 0.95; // Max ~54 deg smooth deflection from intended heading
+        const delta = Math.max(-maxDeflect, Math.min(maxDeflect, normalizeAngle(steeredAngle - desiredMoveAngle)));
+        finalAngle = normalizeAngle(desiredMoveAngle + delta);
     }
 
     bot.lastMoveUpdate = world.gameTime;
@@ -1035,7 +1059,7 @@ export function steerBotToDestination(bot, destX, destY, maxSpeed, dt, options =
     }
 
     const directFireBlock = isSegmentBlockedByFire(bot, bot.x, bot.y, destX, destY);
-    if (!directFireBlock && hasBodyClearance(bot.x, bot.y, destX, destY, TORSO_RADIUS)) {
+    if (!directFireBlock && hasBodyClearance(bot.x, bot.y, destX, destY, TORSO_RADIUS + 4)) {
         bot.currentPath = [];
         let moveSpeed = maxSpeed;
         if (distToDest < arriveRadius) {
@@ -1080,7 +1104,7 @@ export function steerBotToDestination(bot, destX, destY, maxSpeed, dt, options =
         for (let i = bot.currentPath.length - 1; i > 0; i--) {
             const pt = bot.currentPath[i];
             if (!isSegmentBlockedByFire(bot, bot.x, bot.y, pt.x, pt.y) &&
-                hasBodyClearance(bot.x, bot.y, pt.x, pt.y, TORSO_RADIUS)) {
+                hasBodyClearance(bot.x, bot.y, pt.x, pt.y, TORSO_RADIUS + 4)) {
                 bot.currentPath.splice(0, i);
                 break;
             }
