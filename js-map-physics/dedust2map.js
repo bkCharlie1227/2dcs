@@ -39,33 +39,33 @@ export const MAP = {
 
     crates: [],
 
-    walls: [
+         walls: [
         { x: 0, y: 0, w: 2600, h: 40, penetrable: false },
         { x: 0, y: 1960, w: 2600, h: 40, penetrable: false },
         { x: 0, y: 0, w: 40, h: 2000, penetrable: false },
         { x: 2560, y: 0, w: 40, h: 2000, penetrable: false },
         { x: 40, y: 400, w: 180, h: 90, penetrable: false },
         { x: 380, y: 400, w: 360, h: 90, penetrable: false },
-        { x: 650, y: 490, w: 90, h: 320, penetrable: true },
-        { x: 480, y: 1000, w: 320, h: 78, penetrable: true },
-        { x: 710, y: 1170, w: 78, h: 340, penetrable: true },
+        { x: 650, y: 490, w: 90, h: 320, penetrable: false },
+        { x: 480, y: 1000, w: 320, h: 78, penetrable: false },
+        { x: 710, y: 1170, w: 78, h: 340, penetrable: false },
         { x: 950, y: 400, w: 287, h: 90, penetrable: false },
-        { x: 1460, y: 260, w: 90, h: 230, penetrable: true },
-        { x: 950, y: 600, w: 78, h: 220, penetrable: true },
-        { x: 950, y: 940, w: 78, h: 360, penetrable: true },
-        { x: 1280, y: 600, w: 78, h: 420, penetrable: true },
-        { x: 1280, y: 1140, w: 78, h: 307, penetrable: true },
+        { x: 1460, y: 260, w: 90, h: 230, penetrable: false },
+        { x: 950, y: 600, w: 78, h: 220, penetrable: false },
+        { x: 950, y: 940, w: 78, h: 360, penetrable: false },
+        { x: 1280, y: 600, w: 78, h: 420, penetrable: false },
+        { x: 1280, y: 1140, w: 78, h: 307, penetrable: false },
         { x: 1850, y: 400, w: 160, h: 115, penetrable: false },
         { x: 1850, y: 570, w: 160, h: 110, penetrable: false },
         { x: 2065, y: 400, w: 105, h: 280, penetrable: false },
         { x: 2280, y: 40, w: 280, h: 90, penetrable: false },
         { x: 2280, y: 40, w: 280, h: 502, penetrable: false },
-        { x: 1850, y: 820, w: 400, h: 90, penetrable: true },
+        { x: 1850, y: 820, w: 400, h: 90, penetrable: false },
         { x: 1850, y: 1050, w: 200, h: 45, penetrable: false },
         { x: 2522, y: 1392, w: 38, h: 567, penetrable: false },
-        { x: 40, y: 1400, w: 120, h: 90, penetrable: true },
-        { x: 360, y: 1400, w: 160, h: 90, penetrable: true },
-        { x: 380, y: 1730, w: 140, h: 230, penetrable: true },
+        { x: 40, y: 1397, w: 120, h: 90, penetrable: false },
+        { x: 360, y: 1400, w: 160, h: 90, penetrable: false },
+        { x: 380, y: 1730, w: 140, h: 230, penetrable: false },
         { x: 1280, y: 1390, w: 377, h: 60, penetrable: false },
         { x: 1974, y: 1440, w: 120, h: 90, penetrable: false },
         { x: 1630, y: 1390, w: 60, h: 90, penetrable: false },
@@ -73,9 +73,9 @@ export const MAP = {
         { x: 1789, y: 1510, w: 60, h: 153, penetrable: false },
         { x: 1850, y: 1592, w: 241, h: 70, penetrable: false },
         { x: 1236, y: 1777, w: 260, h: 72, penetrable: false },
-        { x: 1720, y: 1775, w: 95, h: 55, penetrable: false },
-        { x: 1930, y: 1760, w: 155, h: 90, penetrable: false },
-        { x: 1610, y: 1904, w: 520, h: 55, penetrable: false },
+        { x: 1666, y: 1726, w: 77, h: 75, penetrable: false },
+        { x: 1930, y: 1760, w: 155, h: 70, penetrable: false },
+        { x: 1610, y: 1906, w: 210, h: 55, penetrable: false },
         { x: 1776, y: 1390, w: 420, h: 60, penetrable: false },
         { x: 1937, y: 180, w: 70, h: 70, penetrable: false },
         { x: 2088, y: 180, w: 70, h: 70, penetrable: false },
@@ -84,19 +84,20 @@ export const MAP = {
         { x: 810, y: 240, w: 70, h: 70, penetrable: false },
         { x: 1130, y: 920, w: 70, h: 70, penetrable: false },
         { x: 2248, y: 1605, w: 70, h: 70, penetrable: false },
-        { x: 1280, y: 600, w: 435, h: 64, penetrable: true },
+        { x: 1280, y: 600, w: 435, h: 64, penetrable: false },
         { x: 1323, y: 400, w: 137, h: 90, penetrable: false },
         { x: 1516, y: 940, w: 71, h: 70, penetrable: false },
-        { x: 1529, y: 1010, w: 47, h: 237, penetrable: true },
-        { x: 1575, y: 1206, w: 733, h: 41, penetrable: true },
+        { x: 1529, y: 1010, w: 47, h: 237, penetrable: false },
+        { x: 1575, y: 1206, w: 733, h: 41, penetrable: false },
         { x: 994, y: 1548, w: 70, h: 70, penetrable: false },
         { x: 900, y: 1757, w: 70, h: 70, penetrable: false },
-        { x: 2433, y: 1838, w: 17, h: 121, penetrable: false },
+        { x: 2433, y: 1872, w: 17, h: 88, penetrable: false },
         { x: 2429, y: 1392, w: 131, h: 60, penetrable: false },
         { x: 2300, y: 1189, w: 71, h: 70, penetrable: false },
         { x: 1454, y: 756, w: 71, h: 70, penetrable: false },
         { x: 1135, y: 1188, w: 45, h: 50, penetrable: false },
-        { x: 1633, y: 755, w: 71, h: 70, penetrable: false }
+        { x: 1633, y: 755, w: 71, h: 70, penetrable: false },
+        { x: 1985, y: 1903, w: 148, h: 57, penetrable: false }
     ]
 };
 
@@ -137,10 +138,11 @@ export const TACTICAL_CORNERS = [
     { x: 950, y: 1580, hotAngle: 0 },
     { x: 1020, y: 1720, hotAngle: 0 },
     { x: 1350, y: 1520, hotAngle: 0 },
-    { x: 1665, y: 1715, hotAngle: 0 },           // Central Maze vertical cross-connector
+    { x: 1635, y: 1695, hotAngle: 0 },           // Central Maze vertical cross-connector
+    { x: 1895, y: 1925, hotAngle: -Math.PI / 2 },// Bottom Maze south alcove cubby
     { x: 2040, y: 1561, hotAngle: 0 },           // Top Maze Lane east exit into Site B
     { x: 2050, y: 1712, hotAngle: 0 },           // Mid Maze Lane east exit into Site B
-    { x: 2050, y: 1877, hotAngle: 0 },           // Bottom Maze Lane east exit into Site B
+    { x: 2050, y: 1866, hotAngle: 0 },           // Bottom Maze Lane east exit into Site B
     { x: 2165, y: 1561, hotAngle: 0 },
     { x: 2165, y: 1715, hotAngle: 0 },
     { x: 2310, y: 1435, hotAngle: Math.PI / 2 }, // Widened B Doors center
@@ -343,7 +345,7 @@ export const T_STRATEGIES = {
         carrierRoute: [
             { x: 580, y: 880 }, { x: 1090, y: 1030 }, { x: 1320, y: 1080 },
             { x: 1470, y: 1280 }, { x: 1733, y: 1310 }, { x: 1733, y: 1420 },
-            { x: 1733, y: 1485 }, { x: 1665, y: 1525 }, { x: 1665, y: 1715 },
+            { x: 1733, y: 1485 }, { x: 1665, y: 1525 }, { x: 1635, y: 1695 },
             { x: 1880, y: 1712 }, { x: 2050, y: 1712 }, { x: 2165, y: 1715 },
             { x: 2280, y: 1820 }
         ],
@@ -379,7 +381,7 @@ export const T_STRATEGIES = {
         carrierRoute: [
             { x: 580, y: 880 }, { x: 1090, y: 1030 }, { x: 1320, y: 1080 },
             { x: 1470, y: 1280 }, { x: 1733, y: 1310 }, { x: 1733, y: 1420 },
-            { x: 1733, y: 1485 }, { x: 1665, y: 1525 }, { x: 1665, y: 1715 },
+            { x: 1733, y: 1485 }, { x: 1665, y: 1525 }, { x: 1635, y: 1695 },
             { x: 1880, y: 1712 }, { x: 2050, y: 1712 }, { x: 2165, y: 1715 },
             { x: 2280, y: 1820 }
         ],
@@ -424,12 +426,12 @@ export const T_STRATEGIES = {
         targetSite: "B",
         isSplit: false,
         carrierRoute: [
-            { x: 950, y: 1580 }, { x: 1350, y: 1715 }, { x: 1665, y: 1715 },
+            { x: 950, y: 1580 }, { x: 1350, y: 1715 }, { x: 1635, y: 1695 },
             { x: 1880, y: 1712 }, { x: 2050, y: 1712 }, { x: 2165, y: 1715 },
             { x: 2280, y: 1820 }
         ],
         supportRoute: [
-            { x: 950, y: 1580 }, { x: 1350, y: 1715 }, { x: 1665, y: 1715 },
+            { x: 950, y: 1580 }, { x: 1350, y: 1715 }, { x: 1635, y: 1695 },
             { x: 1880, y: 1712 }, { x: 2050, y: 1712 }, { x: 2165, y: 1715 },
             { x: 2464, y: 1680 }
         ]
@@ -469,7 +471,7 @@ export const T_STRATEGIES = {
         targetSite: "B",
         isSplit: true,
         carrierRoute: [
-            { x: 950, y: 1580 }, { x: 1350, y: 1715 }, { x: 1665, y: 1715 },
+            { x: 950, y: 1580 }, { x: 1350, y: 1715 }, { x: 1635, y: 1695 },
             { x: 1880, y: 1712 }, { x: 2050, y: 1712 }, { x: 2165, y: 1715 },
             { x: 2280, y: 1820 }
         ],
