@@ -2384,7 +2384,54 @@ function ensureRoundContextStarted() {
     };
 
     syncMatchCounterReset();
+    seedMatchSuspicionFromBrain();
     onReflectionNewRound();
+}
+
+function seedMatchSuspicionFromBrain() {
+    if (!isEvolutionActive() || !brain) return;
+    if (world._evoSeededCrossGameSeed === world.matchSeed) return;
+    if (!world.tacticalIntel?.killerHotzones || !world.teamSuspicionMemory) return;
+    world._evoSeededCrossGameSeed = world.matchSeed;
+
+    const hotAngles = brain.playerTendencies?.hotAngles || [];
+    const counterSpots = brain.spotCounterplay || [];
+
+    for (const team of ['CT', 'T']) {
+        const hzList = world.tacticalIntel.killerHotzones[team];
+        const susList = world.teamSuspicionMemory[team];
+        if (!Array.isArray(hzList) || !Array.isArray(susList)) continue;
+
+        const addSeededSpot = (x, y, strength) => {
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+            if (!hzList.some(h => Math.hypot(h.x - x, h.y - y) < 135)) {
+                hzList.push({
+                    id: `CG_${team}_${Math.round(x)}_${Math.round(y)}`,
+                    x: Math.round(x),
+                    y: Math.round(y),
+                    kills: Math.min(2, Math.max(1, Math.round(strength))),
+                    lastKillRound: 0,
+                    confirmedUntil: 0,
+                    weaponCategory: 'rifle'
+                });
+            }
+            if (!susList.some(s => Math.hypot(s.x - x, s.y - y) < 135)) {
+                susList.push({ x: Math.round(x), y: Math.round(y), fromCrossGame: true });
+            }
+        };
+
+        for (let i = 0; i < hotAngles.length; i++) {
+            const h = hotAngles[i];
+            if (!h || h.side === team || (h.count || 0) < 1.0) continue;
+            if (h.phase && h.phase !== 'PRE_PLANT') continue;
+            addSeededSpot(h.x, h.y, h.count || 1);
+        }
+        for (let i = 0; i < counterSpots.length; i++) {
+            const sp = counterSpots[i];
+            if (!sp || sp.side !== team || (sp.phase || 'PRE_PLANT') !== 'PRE_PLANT') continue;
+            addSeededSpot(sp.x, sp.y, 1);
+        }
+    }
 }
 
 /* ==========================================================================
@@ -3151,10 +3198,10 @@ export function getPersistentDangerSpotsForBot(bot, phase = null, maxDist = 900)
     const hotAngles = brain.playerTendencies?.hotAngles || [];
     for (let i = 0; i < hotAngles.length; i++) {
         const h = hotAngles[i];
-        if (!h || h.side === bot.team || (h.count || 0) < 1.5) continue;
+        if (!h || h.side === bot.team || (h.count || 0) < 1.0) continue;
         if (h.phase && h.phase !== targetPhase) continue;
         if (targetPhase === 'POST_PLANT' && c4State.plantSite && h.site && h.site !== 'MID' && h.site !== c4State.plantSite) continue;
-        addSpot(h.x, h.y, h.count || 1.5);
+        addSpot(h.x, h.y, h.count || 1.0);
     }
 
     const counterSpots = brain.spotCounterplay || [];
@@ -3162,8 +3209,7 @@ export function getPersistentDangerSpotsForBot(bot, phase = null, maxDist = 900)
         const sp = counterSpots[i];
         if (!sp || sp.side !== bot.team || (sp.phase || 'PRE_PLANT') !== targetPhase) continue;
         const trials = COUNTERPLAY_MODES.reduce((sum, m) => sum + (sp.modes?.[m]?.trials || 0), 0);
-        if (trials < 1) continue;
-        addSpot(sp.x, sp.y, Math.min(4, 1.5 + trials * 0.4));
+        addSpot(sp.x, sp.y, Math.min(4, 1.15 + trials * 0.4));
     }
 
     results.sort((a, b) => (b.count * 80 - b.dist * 0.15) - (a.count * 80 - a.dist * 0.15));
