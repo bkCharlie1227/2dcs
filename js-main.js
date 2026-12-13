@@ -18,7 +18,8 @@ import {
     getAWPScopeConfig,
     updateCharacterLists,
     getActiveFocus,
-    showAnnouncerBanner
+    showAnnouncerBanner,
+    APOCALYPSE_ABILITY_META
 } from './state.js';
 import { MAP, isStrictlyInsideSite } from './js-map-physics/dedust2map.js';
 import { checkWallCollision, isPointInFire, getLineOfSight, getMapLineOfSight, isInsideSmoke } from './js-map-physics/map-physics.js';
@@ -60,6 +61,13 @@ import {
 } from './display huv/game-ui.js';
 import { emitBotFootstep } from './js-map-physics/map-finding.js';
 import { syncEvolutionRoundState } from './bot/bot-evolution.js';
+import {
+    tryActivatePlayerApocalypseAbility,
+    handlePlayerCycleApocalypseAbility,
+    evaluateBotApocalypseAbility,
+    applyBotAdrenalineBoost,
+    updateApocalypseRuntime
+} from './apocalypse-abilities.js';
 
 
 /* ==========================================================================
@@ -95,6 +103,13 @@ window.addEventListener('keydown', (e) => {
             if (e.code === 'KeyR') {
                 cancelPlayerBombAction(world.player);
                 startReload(world.player);
+            }
+            if (e.code === 'Space') {
+                e.preventDefault();
+                tryActivatePlayerApocalypseAbility();
+            }
+            if (e.code === 'KeyF') {
+                handlePlayerCycleApocalypseAbility();
             }
         } else {
             if (e.code === 'Space' || e.code === 'KeyA' || e.code === 'KeyD') {
@@ -611,8 +626,12 @@ function updateGame(dt) {
                 if (player.isScoped && player.getEquippedKey() === "AWP") {
                     moveSpeed *= getAWPScopeConfig(player.scopeLevel).moveSpeedMult;
                 }
+                const adrenalineActive = (player.adrenalineUntil || 0) > world.gameTime;
+                if (adrenalineActive) {
+                    moveSpeed *= (APOCALYPSE_ABILITY_META.ADRENALINE.speedMult || 1.50);
+                }
 
-                if (player.tagTimer > 0) {
+                if (player.tagTimer > 0 && !adrenalineActive) {
                     const recoveryFactor = 1.0 - (player.tagTimer / 1.0);
                     const currentTagMult = player.tagSlowMult + (1.0 - player.tagSlowMult) * recoveryFactor;
                     moveSpeed *= currentTagMult;
@@ -718,8 +737,15 @@ function updateGame(dt) {
 
     syncMouseWorldCoordinates();
 
-    // Update Bots
-    world.bots.forEach(bot => updateBotAI(bot, dt));
+    // Update Bots (with 天啟 evolutionary ability evaluation & +150% Adrenaline speed boost)
+    world.bots.forEach(bot => {
+        const preX = bot.x;
+        const preY = bot.y;
+        updateBotAI(bot, dt);
+        evaluateBotApocalypseAbility(bot, dt);
+        applyBotAdrenalineBoost(bot, preX, preY);
+    });
+    updateApocalypseRuntime(dt);
 
     // Cut any active footstep sound the instant a character stops moving, shift-walks, or dies
     for (let i = 0; i < world.allCharacters.length; i++) {
@@ -1161,12 +1187,15 @@ function initGame() {
             audio.setVolumes({ [key]: v, muted: v > 0 ? false : audio.muted });
             syncPauseVolumeUI();
         });
-        if (playPreview) {
-            el.addEventListener('change', () => {
-                audio.init();
-                audio.playHitTick();
-            });
-        }
+        el.addEventListener('change', () => {
+            if (playPreview) {
+                try {
+                    audio.init();
+                    audio.playHitTick();
+                } catch (_) {}
+            }
+            el.blur();
+        });
     };
 
     bindVolSlider(sliderMaster, 'master', true);
@@ -1184,6 +1213,7 @@ function initGame() {
 
     if (btnPauseResume) {
         btnPauseResume.addEventListener('click', () => {
+            btnPauseResume.blur();
             togglePauseMenu(false);
         });
     }
