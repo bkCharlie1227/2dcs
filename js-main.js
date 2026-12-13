@@ -18,8 +18,7 @@ import {
     getAWPScopeConfig,
     updateCharacterLists,
     getActiveFocus,
-    showAnnouncerBanner,
-    APOCALYPSE_ABILITY_META
+    showAnnouncerBanner
 } from './state.js';
 import { MAP, isStrictlyInsideSite } from './js-map-physics/dedust2map.js';
 import { checkWallCollision, isPointInFire, getLineOfSight, getMapLineOfSight, isInsideSmoke } from './js-map-physics/map-physics.js';
@@ -61,13 +60,6 @@ import {
 } from './display huv/game-ui.js';
 import { emitBotFootstep } from './js-map-physics/map-finding.js';
 import { syncEvolutionRoundState } from './bot/bot-evolution.js';
-import {
-    tryActivatePlayerApocalypseAbility,
-    handlePlayerCycleApocalypseAbility,
-    evaluateBotApocalypseAbility,
-    applyBotAdrenalineBoost,
-    updateApocalypseRuntime
-} from './apocalypse-abilities.js';
 
 
 /* ==========================================================================
@@ -103,13 +95,6 @@ window.addEventListener('keydown', (e) => {
             if (e.code === 'KeyR') {
                 cancelPlayerBombAction(world.player);
                 startReload(world.player);
-            }
-            if (e.code === 'Space') {
-                e.preventDefault();
-                tryActivatePlayerApocalypseAbility();
-            }
-            if (e.code === 'KeyF') {
-                handlePlayerCycleApocalypseAbility();
             }
         } else {
             if (e.code === 'Space' || e.code === 'KeyA' || e.code === 'KeyD') {
@@ -626,12 +611,8 @@ function updateGame(dt) {
                 if (player.isScoped && player.getEquippedKey() === "AWP") {
                     moveSpeed *= getAWPScopeConfig(player.scopeLevel).moveSpeedMult;
                 }
-                const adrenalineActive = (player.adrenalineUntil || 0) > world.gameTime;
-                if (adrenalineActive) {
-                    moveSpeed *= (APOCALYPSE_ABILITY_META.ADRENALINE.speedMult || 1.50);
-                }
 
-                if (player.tagTimer > 0 && !adrenalineActive) {
+                if (player.tagTimer > 0) {
                     const recoveryFactor = 1.0 - (player.tagTimer / 1.0);
                     const currentTagMult = player.tagSlowMult + (1.0 - player.tagSlowMult) * recoveryFactor;
                     moveSpeed *= currentTagMult;
@@ -737,15 +718,8 @@ function updateGame(dt) {
 
     syncMouseWorldCoordinates();
 
-    // Update Bots (with 天啟 evolutionary ability evaluation & +150% Adrenaline speed boost)
-    world.bots.forEach(bot => {
-        const preX = bot.x;
-        const preY = bot.y;
-        updateBotAI(bot, dt);
-        evaluateBotApocalypseAbility(bot, dt);
-        applyBotAdrenalineBoost(bot, preX, preY);
-    });
-    updateApocalypseRuntime(dt);
+    // Update Bots
+    world.bots.forEach(bot => updateBotAI(bot, dt));
 
     // Cut any active footstep sound the instant a character stops moving, shift-walks, or dies
     for (let i = 0; i < world.allCharacters.length; i++) {
@@ -1153,6 +1127,60 @@ function initGame() {
     const btnPauseRestart = document.getElementById('btn-pause-restart');
     const btnPauseMainMenu = document.getElementById('btn-pause-main-menu');
     const btnGameOverMenu = document.getElementById('btn-gameover-menu');
+
+    const sliderMaster = document.getElementById('pause-vol-master');
+    const sliderSfx = document.getElementById('pause-vol-sfx');
+    const sliderRadio = document.getElementById('pause-vol-radio');
+    const valMaster = document.getElementById('pause-vol-master-val');
+    const valSfx = document.getElementById('pause-vol-sfx-val');
+    const valRadio = document.getElementById('pause-vol-radio-val');
+    const btnPauseMute = document.getElementById('btn-pause-mute');
+
+    const syncPauseVolumeUI = () => {
+        const mPct = Math.round((audio.masterVolume ?? 1) * 100);
+        const sPct = Math.round((audio.sfxVolume ?? 1) * 100);
+        const rPct = Math.round((audio.radioVolume ?? 1) * 100);
+        if (sliderMaster) sliderMaster.value = String(mPct);
+        if (sliderSfx) sliderSfx.value = String(sPct);
+        if (sliderRadio) sliderRadio.value = String(rPct);
+        if (valMaster) valMaster.textContent = audio.muted ? 'MUTED' : `${mPct}%`;
+        if (valSfx) valSfx.textContent = audio.muted ? 'MUTED' : `${sPct}%`;
+        if (valRadio) valRadio.textContent = audio.muted ? 'MUTED' : `${rPct}%`;
+        if (btnPauseMute) {
+            btnPauseMute.textContent = audio.muted ? '🔇 UNMUTE' : '🔊 MUTE ALL';
+            btnPauseMute.className = audio.muted
+                ? 'px-2 py-0.5 rounded border border-red-400 bg-red-950/80 text-[10px] font-black text-red-300 transition-all cursor-pointer'
+                : 'px-2 py-0.5 rounded border border-amber-500/40 bg-black/70 hover:border-amber-300 text-[10px] font-black text-amber-300 transition-all cursor-pointer';
+        }
+    };
+
+    const bindVolSlider = (el, key, playPreview = false) => {
+        if (!el) return;
+        el.addEventListener('input', () => {
+            const v = Math.max(0, Math.min(1, Number(el.value) / 100));
+            audio.setVolumes({ [key]: v, muted: v > 0 ? false : audio.muted });
+            syncPauseVolumeUI();
+        });
+        if (playPreview) {
+            el.addEventListener('change', () => {
+                audio.init();
+                audio.playHitTick();
+            });
+        }
+    };
+
+    bindVolSlider(sliderMaster, 'master', true);
+    bindVolSlider(sliderSfx, 'sfx', true);
+    bindVolSlider(sliderRadio, 'radio', false);
+
+    if (btnPauseMute) {
+        btnPauseMute.addEventListener('click', () => {
+            audio.setVolumes({ muted: !audio.muted });
+            syncPauseVolumeUI();
+            btnPauseMute.blur();
+        });
+    }
+    syncPauseVolumeUI();
 
     if (btnPauseResume) {
         btnPauseResume.addEventListener('click', () => {
