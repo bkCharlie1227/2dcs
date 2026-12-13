@@ -154,29 +154,49 @@ window.addEventListener('keyup', (e) => {
     }
 });
 
+let lastWheelSwitchTime = 0;
+
 window.addEventListener('wheel', (e) => {
     if (e.deltaY === 0) return;
 
-    if (world.gameState === "PLAYING" && world.player && !world.player.isDead) {
-        const availableSlots = [1, 2, 3];
-        if (world.player.hasHE) availableSlots.push(4);
-        if (world.player.hasSmoke) availableSlots.push(5);
-        if (world.player.hasC4) availableSlots.push(6);
-        if (world.player.hasFlash) availableSlots.push(7);
-        if (world.player.hasMolotov) availableSlots.push(8);
+    const buyMenu = document.getElementById('buy-menu');
+    if (buyMenu && !buyMenu.classList.contains('hidden')) return;
 
-        let currentIdx = availableSlots.indexOf(world.player.activeSlot);
+    if (world.gameState === "PLAYING" && world.player && !world.player.isDead) {
+        const now = performance.now();
+        if (now - lastWheelSwitchTime < 70) return;
+
+        const p = world.player;
+        const availableSlots = [];
+        if (p.primaryKey) availableSlots.push(1);
+        if (p.secondaryKey) availableSlots.push(2);
+        availableSlots.push(3);
+        if (p.hasHE) availableSlots.push(4);
+        if (p.hasSmoke) availableSlots.push(5);
+        if (p.hasC4) availableSlots.push(6);
+        if (p.hasFlash || (p.flashCount || 0) > 0) availableSlots.push(7);
+        if (p.hasMolotov) availableSlots.push(8);
+
+        if (availableSlots.length <= 1) return;
+
+        let currentIdx = availableSlots.indexOf(p.activeSlot);
         if (currentIdx === -1) currentIdx = 0;
 
-        if (e.deltaY > 0) {
-            // Roll up: 1 -> 2 -> 3 -> ... -> last slot (8) -> 1
-            currentIdx = (currentIdx + 1) % availableSlots.length;
-        } else {
-            // Roll down: last slot (8) -> ... -> 3 -> 2 -> 1 -> last slot (8)
-            currentIdx = (currentIdx - 1 + availableSlots.length) % availableSlots.length;
+        const step = e.deltaY > 0 ? 1 : -1;
+        const prevSlot = p.activeSlot;
+
+        // Skip automatically if any candidate slot is unavailable so rolling never stalls
+        for (let tries = 0; tries < availableSlots.length; tries++) {
+            currentIdx = (currentIdx + step + availableSlots.length) % availableSlots.length;
+            const targetSlot = availableSlots[currentIdx];
+            if (targetSlot === prevSlot) break;
+            p.selectSlot(targetSlot);
+            if (p.activeSlot !== prevSlot) {
+                lastWheelSwitchTime = now;
+                cancelPlayerBombAction(p);
+                break;
+            }
         }
-        cancelPlayerBombAction(world.player);
-        world.player.selectSlot(availableSlots[currentIdx]);
     }
 });
 
