@@ -45,6 +45,54 @@ const navClosed = new Uint8Array(NAV_TOTAL);
 const navOpenFlags = new Uint8Array(NAV_TOTAL);
 const navOpenList = new Int32Array(NAV_TOTAL);
 const navHeapPos = new Int32Array(NAV_TOTAL);
+const navFireMask = new Uint8Array(NAV_TOTAL); // 0 = clear, 1 = enemy skirt penalty, 2 = impassable
+
+function getFireNavStamp(fire) {
+    if (fire._navStamp && fire._navStamp.radius === fire.radius) {
+        return fire._navStamp;
+    }
+    const coreR = fire.radius + Math.max(4, TORSO_RADIUS - 4);
+    const alliedR = fire.radius + TORSO_RADIUS + 10;
+    const skirtR = fire.radius + TORSO_RADIUS + 18;
+    const coreRSq = coreR * coreR;
+    const alliedRSq = alliedR * alliedR;
+    const skirtRSq = skirtR * skirtR;
+
+    const minC = Math.max(0, Math.floor((fire.x - skirtR) / NAV_CELL_SIZE));
+    const maxC = Math.min(NAV_COLS - 1, Math.floor((fire.x + skirtR) / NAV_CELL_SIZE));
+    const minR = Math.max(0, Math.floor((fire.y - skirtR) / NAV_CELL_SIZE));
+    const maxR = Math.min(NAV_ROWS - 1, Math.floor((fire.y + skirtR) / NAV_CELL_SIZE));
+
+    const indices = [];
+    const flags = [];
+    for (let r = minR; r <= maxR; r++) {
+        const cy = (r + 0.5) * NAV_CELL_SIZE;
+        const dy = cy - fire.y;
+        const dySq = dy * dy;
+        for (let c = minC; c <= maxC; c++) {
+            const idx = r * NAV_COLS + c;
+            if (!navWalkable[idx]) continue;
+            const cx = (c + 0.5) * NAV_CELL_SIZE;
+            const dx = cx - fire.x;
+            const dSq = dx * dx + dySq;
+            if (dSq > skirtRSq) continue;
+            if (!getMapLineOfSight(fire.x, fire.y, cx, cy)) continue;
+
+            let bit = 1; // enemy skirt zone
+            if (dSq <= alliedRSq) bit |= 2; // allied impassable
+            if (dSq <= coreRSq) bit |= 4;   // enemy core impassable
+            indices.push(idx);
+            flags.push(bit);
+        }
+    }
+
+    fire._navStamp = {
+        radius: fire.radius,
+        indices: Int32Array.from(indices),
+        flags: Uint8Array.from(flags)
+    };
+    return fire._navStamp;
+}
 
 export function buildNavigationGrid() {
     const inflationRadius = TORSO_RADIUS + 2; // 20px clearance seals narrow crate gaps automatically
@@ -270,6 +318,43 @@ export function findGridPath(startX, startY, endX, endY, bot = null) {
         : null;
     const hasFirePatches = world.firePatches.length > 0;
     const isCriticalC4 = hasFirePatches ? isBotInRoundCriticalC4Emergency(bot) : false;
+
+    // Stamp all active Molotovs onto O(1) navFireMask before A* begins
+    let hasActiveFireMask = false;
+    if (hasFirePatches) {
+        navFireMask.fill(0);
+        for (let f = 0; f < world.firePatches.length; f++) {
+            const fire = world.firePatches[f];
+            if (!fire || fire.life <= 0.45) continue;
+            const isAllied = Boolean(bot && fire.owner && (fire.owner.team === bot.team));
+            if (!isAllied && isCriticalC4) continue;
+
+            const stamp = getFireNavStamp(fire);
+            const idxs = stamp.indices;
+            const flgs = stamp.flags;
+            hasActiveFireMask = true;
+
+            if (isAllied) {
+                for (let k = 0; k < idxs.length; k++) {
+                    if (flgs[k] & 2) navFireMask[idxs[k]] = 2;
+                }
+            } else {
+                for (let k = 0; k < idxs.length; k++) {
+                    const idx = idxs[k];
+                    if (flgs[k] & 4) {
+                        navFireMask[idx] = 2;
+                    } else if ((flgs[k] & 1) && navFireMask[idx] === 0) {
+                        navFireMask[idx] = 1;
+                    }
+                }
+            }
+        }
+        // If goalIdx itself is inside impassable fire, abort immediately instead of flooding all 13,000 cells
+        if (hasActiveFireMask && navFireMask[goalIdx] === 2) {
+            return [{ x: endX, y: endY }];
+        }
+    }
+
     // Disable wide AWP detours for CTs during an active bomb retake so A* never wraps through T Spawn / Upper Tunnel
     const isCTRetakingBomb = Boolean(bot && bot.team === "CT" && c4State.isPlanted);
     const checkSniperPenalty = !isCTRetakingBomb && activeNests.length > 0 && (!bot || (bot.getEquippedKey?.() !== "AWP" && !bot.isFastCrossingAWP));
@@ -344,31 +429,13 @@ export function findGridPath(startX, startY, endX, endY, bot = null) {
                 }
             }
 
-            // Active Molotov avoidance: allied fire is impassable; enemy fire blocks only the core and biases A* to skirt the outer edge
-            let blockedByFire = false;
+            // O(1) pre-baked Molotov avoidance lookup (zero raycasts inside A*)
             let fireSkirtPenalty = 0;
-            if (hasFirePatches) {
-                for (let f = 0; f < world.firePatches.length; f++) {
-                    const fire = world.firePatches[f];
-                    if (fire.life <= 0.45) continue;
-                    const isAllied = bot && fire.owner && (fire.owner.team === bot.team);
-                    if (isAllied) {
-                        if (isPointInFire(cellX, cellY, fire, TORSO_RADIUS + 10)) {
-                            blockedByFire = true;
-                            break;
-                        }
-                    } else if (!isCriticalC4) {
-                        if (isPointInFire(cellX, cellY, fire, Math.max(4, TORSO_RADIUS - 4))) {
-                            blockedByFire = true;
-                            break;
-                        }
-                        if (isPointInFire(cellX, cellY, fire, TORSO_RADIUS + 18)) {
-                            fireSkirtPenalty += 135;
-                        }
-                    }
-                }
+            if (hasActiveFireMask) {
+                const fState = navFireMask[nIdx];
+                if (fState === 2) continue;
+                if (fState === 1) fireSkirtPenalty = 135;
             }
-            if (blockedByFire) continue;
 
             // Soft routing preference for covered flanking corridors when approaching a deduced AWPer (coarse-grid LOS cached)
             let sniperLanePenalty = 0;
@@ -453,28 +520,60 @@ export function findGridPath(startX, startY, endX, endY, bot = null) {
    ========================================================================== */
 function assignApproximateSoundZone(listener, emitter, dist, maxRange, type) {
     const existing = listener.lastHeardSound;
+    const existingAlive = existing && (!existing.shooter || !existing.shooter.isDead);
     const existingAge = existing ? (world.gameTime - existing.time) : 999;
-    const hasFreshHighPriority = existing && existingAge < 1.5 &&
-        (existing.type === 'visual' || existing.type === 'firing_trace');
-    if (hasFreshHighPriority) return;
+    const existingDist = existing ? Math.hypot(existing.x - listener.x, existing.y - listener.y) : Infinity;
 
-    if (existing && (existing.type === 'footstep' || existing.type === 'ripple') && existingAge < 0.70) {
-        const driftFromZone = Math.hypot(emitter.x - existing.x, emitter.y - existing.y);
-        if (driftFromZone < 140) return;
+    // Only let a live visual/gunfire cue block footsteps when that cue is closer/more immediate than the runner
+    const hasFreshHighPriority = existingAlive && existingAge < 1.5 &&
+        (existing.type === 'visual' || existing.type === 'firing_trace');
+    if (hasFreshHighPriority) {
+        const runnerIsUrgentClose = dist <= 320 && existingDist > Math.min(240, dist + 35);
+        const runnerMuchCloser = (dist + 120) < existingDist;
+        if (!runnerIsUrgentClose && !runnerMuchCloser) return;
+    }
+
+    if (existingAlive && (existing.type === 'footstep' || existing.type === 'ripple')) {
+        const sameEmitter = existing.shooter === emitter;
+        const closeFlanker = dist <= 280;
+        const holdWindow = closeFlanker ? 0.28 : 0.70;
+        const driftLimit = closeFlanker ? 55 : 140;
+
+        // Always let a closer runner replace a farther enemy's footstep immediately
+        if ((sameEmitter || dist >= existingDist - 35) && existingAge < holdWindow) {
+            const driftFromZone = Math.hypot(emitter.x - existing.x, emitter.y - existing.y);
+            if (driftFromZone < driftLimit) return;
+        }
     }
 
     const occluded = !getMapLineOfSight(listener.x, listener.y, emitter.x, emitter.y) ||
         isInsideSmoke(listener.x, listener.y) ||
         isInsideSmoke(emitter.x, emitter.y);
+    const distScale = Math.max(0.18, Math.min(1.0, dist / 380));
     const distRatio = Math.min(1.0, dist / Math.max(1, maxRange));
-    const minRadius = occluded ? 75 : 48;
-    const maxRadius = occluded ? (120 + distRatio * 50) : (82 + distRatio * 42);
-    const fuzzDist = minRadius + rnd() * (maxRadius - minRadius);
-    const fuzzAng = rnd() * Math.PI * 2;
+    const rawMin = (occluded ? 72 : 44) * distScale;
+    const rawMax = (occluded ? (115 + distRatio * 45) : (78 + distRatio * 38)) * distScale;
+    const maxAllowedFuzz = Math.max(10, Math.min(rawMax, dist * 0.38));
+    const minAllowedFuzz = Math.min(rawMin, maxAllowedFuzz * 0.65);
+
+    let soundX = emitter.x;
+    let soundY = emitter.y;
+    for (let attempt = 0; attempt < 6; attempt++) {
+        const fuzzDist = minAllowedFuzz + rnd() * Math.max(4, maxAllowedFuzz - minAllowedFuzz);
+        const fuzzAng = rnd() * Math.PI * 2;
+        const candX = emitter.x + Math.cos(fuzzAng) * fuzzDist;
+        const candY = emitter.y + Math.sin(fuzzAng) * fuzzDist;
+        if (!checkWallCollision(candX, candY, 12) &&
+            getMapLineOfSight(emitter.x, emitter.y, candX, candY)) {
+            soundX = candX;
+            soundY = candY;
+            break;
+        }
+    }
 
     listener.lastHeardSound = {
-        x: emitter.x + Math.cos(fuzzAng) * fuzzDist,
-        y: emitter.y + Math.sin(fuzzAng) * fuzzDist,
+        x: soundX,
+        y: soundY,
         shooter: emitter,
         time: world.gameTime,
         type,
@@ -687,7 +786,7 @@ export function moveBotWithSliding(bot, angle, speed, dt, autoAim = false) {
     const weaveOffset = inNarrowCorridor ? 0.0 : Math.sin(world.gameTime * 1.5 + bot.weaveSeed) * 0.015;
     let finalAngle = angle + weaveOffset;
 
-    // Smooth tangent steering around active Molotov perimeter so bots walk right past the flames
+    // Smooth latched tangent steering around active Molotov perimeter (prevents head-on 180-deg flipping)
     for (const fire of world.firePatches) {
         if (fire.life <= 0.45) continue;
         const isAllied = bot && fire.owner && (fire.owner.team === bot.team);
@@ -704,9 +803,13 @@ export function moveBotWithSliding(bot, angle, speed, dt, autoAim = false) {
                 const radAng = Math.atan2(bot.y - fire.y, bot.x - fire.x);
                 const tangA = normalizeAngle(radAng + Math.PI / 2);
                 const tangB = normalizeAngle(radAng - Math.PI / 2);
-                const diffA = Math.abs(normalizeAngle(tangA - finalAngle));
-                const diffB = Math.abs(normalizeAngle(tangB - finalAngle));
-                finalAngle = diffA <= diffB ? tangA : tangB;
+                if (!bot._fireTangentSign || world.gameTime >= (bot._fireTangentUntil || 0)) {
+                    const diffA = Math.abs(normalizeAngle(tangA - finalAngle));
+                    const diffB = Math.abs(normalizeAngle(tangB - finalAngle));
+                    bot._fireTangentSign = diffA <= diffB ? 1 : -1;
+                }
+                bot._fireTangentUntil = world.gameTime + 0.70;
+                finalAngle = bot._fireTangentSign > 0 ? tangA : tangB;
                 break;
             }
         }
@@ -815,7 +918,11 @@ export function moveBotWithSliding(bot, angle, speed, dt, autoAim = false) {
             const radAng = Math.atan2(bot.y - activeFire.y, bot.x - activeFire.x);
             const tangA = normalizeAngle(radAng + Math.PI / 2);
             const tangB = normalizeAngle(radAng - Math.PI / 2);
-            const slideAng = Math.abs(normalizeAngle(tangA - finalAngle)) <= Math.abs(normalizeAngle(tangB - finalAngle)) ? tangA : tangB;
+            if (!bot._fireTangentSign || world.gameTime >= (bot._fireTangentUntil || 0)) {
+                bot._fireTangentSign = Math.abs(normalizeAngle(tangA - finalAngle)) <= Math.abs(normalizeAngle(tangB - finalAngle)) ? 1 : -1;
+            }
+            bot._fireTangentUntil = world.gameTime + 0.70;
+            const slideAng = bot._fireTangentSign > 0 ? tangA : tangB;
             const sdx = Math.cos(slideAng) * speed * dt;
             const sdy = Math.sin(slideAng) * speed * dt;
             if (!checkWallCollision(bot.x + sdx, bot.y + sdy, bot.radius) && !wouldEnterFire(bot.x + sdx, bot.y + sdy)) {
@@ -917,7 +1024,12 @@ export function steerBotToDestination(bot, destX, destY, maxSpeed, dt, options =
     const autoAim = options.autoAim !== undefined ? options.autoAim : false;
 
     const distToDest = Math.hypot(destX - bot.x, destY - bot.y);
-    if (distToDest <= stopRadius) {
+    const wasBrakingAtGoal = bot._arrivedGoalPos &&
+        world.gameTime < (bot._arrivedBrakeUntil || 0) &&
+        Math.hypot(bot._arrivedGoalPos.x - destX, bot._arrivedGoalPos.y - destY) <= 10;
+    if (distToDest <= stopRadius || (wasBrakingAtGoal && distToDest <= stopRadius + 7)) {
+        bot._arrivedGoalPos = { x: destX, y: destY };
+        bot._arrivedBrakeUntil = world.gameTime + 0.16;
         brakeBot(bot, dt);
         return;
     }
@@ -936,17 +1048,24 @@ export function steerBotToDestination(bot, destX, destY, maxSpeed, dt, options =
     bot.pathRecalcTimer = (bot.pathRecalcTimer || 0) - dt;
     const goalShiftDist = bot.lastPathGoal ? Math.hypot(destX - bot.lastPathGoal.x, destY - bot.lastPathGoal.y) : Infinity;
     const majorGoalShift = goalShiftDist > 180 || (goalShiftDist > 135 && bot.pathRecalcTimer <= 0.25);
-    const minorGoalShift = goalShiftDist > 45 && bot.pathRecalcTimer <= 0;
-    const pathHasFire = world.firePatches.length > 0 &&
+    const minorGoalShift = goalShiftDist > 52 && bot.pathRecalcTimer <= 0;
+    const canFireReplan = world.gameTime >= (bot._nextFirePathRecalc || 0);
+    const pathHasFire = canFireReplan &&
+        world.firePatches.length > 0 &&
         bot.currentPath && bot.currentPath.length > 0 &&
         isSegmentBlockedByFire(bot, bot.x, bot.y, bot.currentPath[0].x, bot.currentPath[0].y) !== null;
+    const noActivePath = !bot.currentPath || bot.currentPath.length === 0;
+    const stuckNeedsReplan = (bot.stuckTime || 0) > 0.30 && bot.pathRecalcTimer <= 1.2;
 
-        if (!bot.currentPath || majorGoalShift || minorGoalShift || pathHasFire || bot.pathRecalcTimer <= 0) {
-            bot.currentPath = findGridPath(bot.x, bot.y, destX, destY, bot);
-            bot.lastPathGoal = { x: destX, y: destY };
-            const stagger = ((bot.id || 0) % 5) * 0.04;
-            bot.pathRecalcTimer = ((bot.currentPath && bot.currentPath.length === 0) ? 0.55 : 0.45) + stagger;
+    if (noActivePath || majorGoalShift || minorGoalShift || pathHasFire || stuckNeedsReplan || bot.pathRecalcTimer <= 0) {
+        bot.currentPath = findGridPath(bot.x, bot.y, destX, destY, bot);
+        bot.lastPathGoal = { x: destX, y: destY };
+        const stagger = ((bot.id || 0) % 5) * 0.05;
+        bot.pathRecalcTimer = ((bot.currentPath && bot.currentPath.length === 0) ? 0.55 : 1.60) + stagger;
+        if (pathHasFire || world.firePatches.length > 0) {
+            bot._nextFirePathRecalc = world.gameTime + 0.40 + stagger;
         }
+    }
 
     while (bot.currentPath.length > 1) {
         const pt = bot.currentPath[0];
