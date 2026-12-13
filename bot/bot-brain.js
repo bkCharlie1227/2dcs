@@ -1028,7 +1028,86 @@ function getDynamicCTOffAngle(bot, spot) {
 
     return bestCand || { x: spot.x, y: spot.y, angle: baseAngle, spotId: spot.id };
 }
+// Smooth off-sight wall hiding while staging for a CT retake, transitioning into a silent pre-swing creep as teammates arrive
+function resolveRetakeOffSightStage(bot, lane, siteKey, isUtilFlush) {
+    const watchPt = lane.watchPos || { x: c4State.plantX, y: c4State.plantY };
+    const entryPt = lane.entryPos || lane.stagePos;
+    const stageKey = `${matchState.roundNumber}_${lane.name}_${Math.round(lane.stagePos.x / 24)}_${Math.round(lane.stagePos.y / 24)}`;
 
+    if (!bot._retakeHideCache || bot._retakeHideCache.key !== stageKey) {
+        let hidePt = { x: lane.stagePos.x, y: lane.stagePos.y };
+        const exposedAtStage = getMapLineOfSight(hidePt.x, hidePt.y, watchPt.x, watchPt.y) ||
+            getMapLineOfSight(hidePt.x, hidePt.y, c4State.plantX, c4State.plantY);
+        if (exposedAtStage) {
+            const coverCand = findTacticalCover(bot, watchPt.x, watchPt.y);
+            if (coverCand &&
+                Math.hypot(coverCand.x - lane.stagePos.x, coverCand.y - lane.stagePos.y) <= 185 &&
+                !checkWallCollision(coverCand.x, coverCand.y, bot.radius + 2)) {
+                hidePt = snapToWallHugPos(coverCand.x, coverCand.y, bot.radius, 2.2);
+            }
+        } else {
+            const hugged = snapToWallHugPos(hidePt.x, hidePt.y, bot.radius, 2.2);
+            if (!getMapLineOfSight(hugged.x, hugged.y, watchPt.x, watchPt.y) &&
+                !getMapLineOfSight(hugged.x, hugged.y, c4State.plantX, c4State.plantY)) {
+                hidePt = hugged;
+            }
+        }
+        bot._retakeHideCache = { key: stageKey, pos: hidePt };
+    }
+
+    const hideAnchor = bot._retakeHideCache.pos;
+    const distToHide = Math.hypot(hideAnchor.x - bot.x, hideAnchor.y - bot.y);
+
+    // Watch the doorway/corner seam where a T could push out (never stare into our own cover wall)
+    const seamApex = getCornerPeekPrefireTarget(bot, watchPt.x, watchPt.y, 0, 0);
+    const baseStageWatch = seamApex
+        ? Math.atan2(seamApex.y - bot.y, seamApex.x - bot.x)
+        : Math.atan2(entryPt.y - bot.y, entryPt.x - bot.x);
+    const stagePreAim = getCTRetakePreAimTarget(bot, siteKey, { x: bot.x, y: bot.y }, baseStageWatch);
+    if (stagePreAim) bot.spotPeekPreAimUntil = world.gameTime + 0.50;
+    const lookAngle = stagePreAim ? stagePreAim.aimAngle : baseStageWatch;
+
+    // Check whether teammates are almost in position so we smoothly creep toward the corner lip before SWING
+    const stagingAllies = (world.livingCT || []).filter(c =>
+        c && c !== bot && c.isBot && !c.isDead && c.retakeAssignment?.stagePos
+    );
+    const maxAllyEta = stagingAllies.length > 0
+        ? Math.max(...stagingAllies.map(c => c.retakeAssignment?.eta ?? 0))
+        : 0;
+    const hasDeepFlank = stagingAllies.some(c => c.retakeAssignment?.isDeepFlank && (c.retakeAssignment?.eta ?? 0) > 1.75);
+    const waitCap = hasDeepFlank ? 5.5 : 3.0;
+    const readyToCreep = !isUtilFlush &&
+        distToHide <= 55 &&
+        (maxAllyEta <= 1.35 || (ctPincerState.stagingTimer || 0) >= (waitCap - 0.95));
+
+    if (readyToCreep && entryPt) {
+        const creepTarget = snapToWalkablePos(
+            hideAnchor.x + (entryPt.x - hideAnchor.x) * 0.55,
+            hideAnchor.y + (entryPt.y - hideAnchor.y) * 0.55,
+            bot.radius + 3
+        );
+        const staysOffSight = !getMapLineOfSight(creepTarget.x, creepTarget.y, watchPt.x, watchPt.y) &&
+            !getMapLineOfSight(creepTarget.x, creepTarget.y, c4State.plantX, c4State.plantY);
+        if (staysOffSight && Math.hypot(creepTarget.x - bot.x, creepTarget.y - bot.y) > 14) {
+            return {
+                dest: creepTarget,
+                lookAngle,
+                hold: false,
+                silentWalk: true,
+                wallHug: true
+            };
+        }
+    }
+
+    // Calm off-sight wall hold: glide silently into cover, then hold steady (zero open-area A-D joggling)
+    return {
+        dest: hideAnchor,
+        lookAngle,
+        hold: distToHide <= 20,
+        silentWalk: distToHide <= 95,
+        wallHug: distToHide <= 34
+    };
+}
 function getOutwardDefuseWatchAngle(bot) {
     if (bot.lastHeardSound && (world.gameTime - bot.lastHeardSound.time < 3.5)) {
         return Math.atan2(bot.lastHeardSound.y - bot.y, bot.lastHeardSound.x - bot.x);
@@ -10652,25 +10731,14 @@ export function updateBotAI(bot, dt) {
                         Math.atan2(destinationPos.y - bot.y, destinationPos.x - bot.x);
                 } else {
                     const retakeSiteKey = activeCallerDir.targetSite === "B" ? "B" : "A";
-                    const stageAnchor = snapToWalkablePos(lane.stagePos.x, lane.stagePos.y, bot.radius);
-                    const baseStageWatch = Math.atan2((lane.watchPos?.y ?? c4State.plantY) - bot.y, (lane.watchPos?.x ?? c4State.plantX) - bot.x);
-                    const stagePreAim = getCTRetakePreAimTarget(bot, retakeSiteKey, { x: bot.x, y: bot.y }, baseStageWatch);
-                    if (stagePreAim) bot.spotPeekPreAimUntil = world.gameTime + 0.50;
-                    const stageWatch = stagePreAim ? stagePreAim.aimAngle : baseStageWatch;
-                    desiredLookAngle = stageWatch;
-                    if (Math.hypot(stageAnchor.x - bot.x, stageAnchor.y - bot.y) <= 34) {
-                        bot.isHoldingCrossfire = true;
-                        if (bot.getEquippedKey() !== "AWP" && role !== "RETAKE_UTIL_FLUSH") {
-                            bot.isADPeeking = true;
-                            destinationPos = getDefenseADStrafeDest(bot, stageAnchor, stageWatch, dt, 16, false);
-                            wantsToHoldPosition = false;
-                        } else {
-                            destinationPos = stageAnchor;
-                            wantsToHoldPosition = true;
-                        }
-                    } else {
-                        destinationPos = stageAnchor;
-                    }
+                    const stagePlan = resolveRetakeOffSightStage(bot, lane, retakeSiteKey, role === "RETAKE_UTIL_FLUSH");
+                    destinationPos = stagePlan.dest;
+                    desiredLookAngle = stagePlan.lookAngle;
+                    wantsToHoldPosition = stagePlan.hold;
+                    bot.isSilentWalking = stagePlan.silentWalk;
+                    bot.isWallHuggingHold = stagePlan.wallHug;
+                    bot.isHoldingCrossfire = stagePlan.hold || stagePlan.wallHug;
+                    bot.isADPeeking = false;
                 }
             } else {
                 // RETAKE_SWING or RETAKE_FLOOD (never U-turn a committed Mid Doors flanker mid-wrap)
@@ -11189,7 +11257,6 @@ export function updateBotAI(bot, dt) {
                 ctTactic !== "STICK_DEFUSE";
 
             if (canStageRetake) {
-                const stageAnchor = snapToWalkablePos(lane.stagePos.x, lane.stagePos.y, bot.radius);
                 const needsStageVia = Boolean(!deepFlankForbidden && activeViaPt);
                 bot.isPatrolling = false;
                 bot.isCrouching = false;
@@ -11199,22 +11266,15 @@ export function updateBotAI(bot, dt) {
                     desiredLookAngle = getForwardCornerPreAimAngle(bot, destinationPos.x, destinationPos.y) ??
                         Math.atan2(destinationPos.y - bot.y, destinationPos.x - bot.x);
                 } else {
-                    const distToStage = Math.hypot(stageAnchor.x - bot.x, stageAnchor.y - bot.y);
-                    const stageWatch = Math.atan2(lane.watchPos.y - bot.y, lane.watchPos.x - bot.x);
-                    desiredLookAngle = stageWatch;
-                    if (distToStage <= 34) {
-                        bot.isHoldingCrossfire = true;
-                        if (bot.getEquippedKey() !== "AWP" && ctPincerState.phase !== "UTIL_FLUSH") {
-                            bot.isADPeeking = true;
-                            destinationPos = getDefenseADStrafeDest(bot, stageAnchor, stageWatch, dt, 16, false);
-                            wantsToHoldPosition = false;
-                        } else {
-                            destinationPos = stageAnchor;
-                            wantsToHoldPosition = true;
-                        }
-                    } else {
-                        destinationPos = stageAnchor;
-                    }
+                    const retakeSiteKey = c4State.plantSite === "B" ? "B" : "A";
+                    const stagePlan = resolveRetakeOffSightStage(bot, lane, retakeSiteKey, ctPincerState.phase === "UTIL_FLUSH");
+                    destinationPos = stagePlan.dest;
+                    desiredLookAngle = stagePlan.lookAngle;
+                    wantsToHoldPosition = stagePlan.hold;
+                    bot.isSilentWalking = stagePlan.silentWalk;
+                    bot.isWallHuggingHold = stagePlan.wallHug;
+                    bot.isHoldingCrossfire = stagePlan.hold || stagePlan.wallHug;
+                    bot.isADPeeking = false;
                 }
             }
 
