@@ -1036,6 +1036,11 @@ function makeDefaultBrain() {
             CT_HOLD:  { A: { zones: {}, spots: [] }, B: { zones: {}, spots: [] } },
             T_RETAKE: { A: { zones: {}, spots: [] }, B: { zones: {}, spots: [] } }
         },
+        persistentCTChokes: {},
+        persistentPathMemory: {
+            T:  { nodes: {}, prongs: {}, dangerNodes: [] },
+            CT: { portals: {}, dangerNodes: [] }
+        },
         recentReflections: []
     };
 }
@@ -1491,6 +1496,28 @@ function hydrateBrainUpgrade(parsed) {
                 }
             }
         }
+    }
+    if (!parsed.persistentCTChokes || typeof parsed.persistentCTChokes !== 'object') {
+        parsed.persistentCTChokes = {};
+    }
+    if (!parsed.persistentPathMemory || typeof parsed.persistentPathMemory !== 'object') {
+        parsed.persistentPathMemory = {
+            T:  { nodes: {}, prongs: {}, dangerNodes: [] },
+            CT: { portals: {}, dangerNodes: [] }
+        };
+    } else {
+        if (!parsed.persistentPathMemory.T || typeof parsed.persistentPathMemory.T !== 'object') {
+            parsed.persistentPathMemory.T = { nodes: {}, prongs: {}, dangerNodes: [] };
+        }
+        if (!parsed.persistentPathMemory.T.nodes) parsed.persistentPathMemory.T.nodes = {};
+        if (!parsed.persistentPathMemory.T.prongs) parsed.persistentPathMemory.T.prongs = {};
+        if (!Array.isArray(parsed.persistentPathMemory.T.dangerNodes)) parsed.persistentPathMemory.T.dangerNodes = [];
+
+        if (!parsed.persistentPathMemory.CT || typeof parsed.persistentPathMemory.CT !== 'object') {
+            parsed.persistentPathMemory.CT = { portals: {}, dangerNodes: [] };
+        }
+        if (!parsed.persistentPathMemory.CT.portals) parsed.persistentPathMemory.CT.portals = {};
+        if (!Array.isArray(parsed.persistentPathMemory.CT.dangerNodes)) parsed.persistentPathMemory.CT.dangerNodes = [];
     }
     if (!parsed.micro) parsed.micro = {};
     if (!Array.isArray(parsed.micro.SUPER) || parsed.micro.SUPER.length === 0) {
@@ -2181,7 +2208,11 @@ const roundCtx = {
     apocalypseUnspottedPlays: [],
     completedApocWindows: [],
     playerSixthSenseObs: null,
-    lastApocTickTime: -1
+    lastApocTickTime: -1,
+    usedPaths: {
+        T:  { nodes: new Set(), prongs: new Set() },
+        CT: { portals: new Set() }
+    }
 };
 
 // Fair in-match counter memory (resets every match & halftime; tracks ONLY observed contacts, deaths, plants & own round outcomes)
@@ -2330,6 +2361,10 @@ function ensureRoundContextStarted() {
     roundCtx.completedApocWindows = [];
     roundCtx.playerSixthSenseObs = null;
     roundCtx.lastApocTickTime = world.gameTime;
+    roundCtx.usedPaths = {
+        T:  { nodes: new Set(), prongs: new Set() },
+        CT: { portals: new Set() }
+    };
 
     syncMatchCounterReset();
     onReflectionNewRound();
@@ -3189,6 +3224,108 @@ export function savePersistentPostPlantMemory(memKey, siteKey, zoneMap, spotList
             bucket.spots.length = 10;
         }
     }
+}
+
+export function getPersistentCTChokeMemory() {
+    if (!isEvolutionActive()) return {};
+    loadBrain();
+    if (!brain.persistentCTChokes || typeof brain.persistentCTChokes !== 'object') {
+        brain.persistentCTChokes = {};
+    }
+    return brain.persistentCTChokes;
+}
+
+export function savePersistentCTChokeMemory(chokeId, rushCount, avgContactTime) {
+    if (!isEvolutionActive() || !chokeId) return;
+    if (!Number.isFinite(rushCount) || !Number.isFinite(avgContactTime)) return;
+    loadBrain();
+    if (!brain.persistentCTChokes || typeof brain.persistentCTChokes !== 'object') {
+        brain.persistentCTChokes = {};
+    }
+    const prev = brain.persistentCTChokes[chokeId];
+    const clampedRush = clamp(Number(rushCount), 0, 4);
+    const clampedTime = clamp(Number(avgContactTime), 4.0, 32.0);
+    brain.persistentCTChokes[chokeId] = {
+        rushCount: prev ? Number((prev.rushCount * 0.45 + clampedRush * 0.55).toFixed(2)) : Number(clampedRush.toFixed(2)),
+        avgContactTime: prev ? Number((prev.avgContactTime * 0.55 + clampedTime * 0.45).toFixed(2)) : Number(clampedTime.toFixed(2)),
+        lastRound: (brain.roundsProcessed || 0) + 1
+    };
+    saveBrain();
+}
+
+function ensurePersistentPathMemory() {
+    loadBrain();
+    if (!brain.persistentPathMemory || typeof brain.persistentPathMemory !== 'object') {
+        brain.persistentPathMemory = {
+            T:  { nodes: {}, prongs: {}, dangerNodes: [] },
+            CT: { portals: {}, dangerNodes: [] }
+        };
+    }
+    if (!brain.persistentPathMemory.T) brain.persistentPathMemory.T = { nodes: {}, prongs: {}, dangerNodes: [] };
+    if (!brain.persistentPathMemory.CT) brain.persistentPathMemory.CT = { portals: {}, dangerNodes: [] };
+    return brain.persistentPathMemory;
+}
+
+export function recordPersistentPathUsage(team, kind, id) {
+    if (!isEvolutionActive() || !team || !id) return;
+    ensureRoundContextStarted();
+    if (!roundCtx.usedPaths) {
+        roundCtx.usedPaths = { T: { nodes: new Set(), prongs: new Set() }, CT: { portals: new Set() } };
+    }
+    if (team === 'T' && kind === 'NODE') roundCtx.usedPaths.T.nodes.add(id);
+    else if (team === 'T' && kind === 'PRONG') roundCtx.usedPaths.T.prongs.add(id);
+    else if (team === 'CT' && kind === 'PORTAL') roundCtx.usedPaths.CT.portals.add(id);
+}
+
+export function getPersistentNodeCost(team, nodeId, x, y, phase = 'PRE_PLANT') {
+    if (!isEvolutionActive() || (team !== 'T' && team !== 'CT')) return 0;
+    const pm = ensurePersistentPathMemory();
+    let cost = 0;
+
+    // 1. Node win/loss fitness bias (negative bonus down to -135 keeps Dijkstra strictly non-negative with 140 baseline)
+    if (team === 'T' && nodeId && pm.T.nodes?.[nodeId]) {
+        const entry = pm.T.nodes[nodeId];
+        if ((entry.trials || 0) >= 1) {
+            const fit = entry.fitness ?? 0.50;
+            cost += Math.round(clamp((0.50 - fit) * 420, -135, 220));
+        }
+    }
+
+    // 2. Cross-game death danger along this coordinate/phase
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+        const dangers = pm[team]?.dangerNodes || [];
+        let dangerPenalty = 0;
+        for (let i = 0; i < dangers.length; i++) {
+            const d = dangers[i];
+            if (!d || (d.phase && d.phase !== phase)) continue;
+            const dist = Math.hypot(d.x - x, d.y - y);
+            if (dist < 185) {
+                const prox = 1 - (dist / 185);
+                dangerPenalty += prox * Math.min(260, (d.deaths || 1) * 85);
+            }
+        }
+        cost += Math.round(Math.min(340, dangerPenalty));
+    }
+
+    return clamp(cost, -135, 420);
+}
+
+export function getPersistentProngBonus(prongId) {
+    if (!isEvolutionActive() || !prongId) return 0;
+    const pm = ensurePersistentPathMemory();
+    const entry = pm.T.prongs?.[prongId];
+    if (!entry || (entry.trials || 0) < 1) return 0;
+    const confidence = clamp((entry.trials || 0) / 4, 0.25, 1.0);
+    return Math.round(clamp(((entry.fitness ?? 0.50) - 0.50) * 260 * confidence, -120, 120));
+}
+
+export function getPersistentRetakePortalBonus(portalName) {
+    if (!isEvolutionActive() || !portalName) return 0;
+    const pm = ensurePersistentPathMemory();
+    const entry = pm.CT.portals?.[portalName];
+    if (!entry || (entry.trials || 0) < 1) return 0;
+    const confidence = clamp((entry.trials || 0) / 4, 0.25, 1.0);
+    return Math.round(clamp(((entry.fitness ?? 0.50) - 0.50) * 260 * confidence, -120, 120));
 }
 
 export function onEvoPrefireProbe(bot, sourceTag = 'HOT_ANGLE') {
@@ -5380,6 +5517,33 @@ function reflectOnBotDeath(bot, killer, weaponKey, duelWeight = 1.0) {
         roundCtx.failureTagsByRange[bucket]?.push(...tags);
         const roleBucket = ROLE_KEYS.includes(stat.archetype) ? stat.archetype : 'ANCHOR';
         roundCtx.failureTagsByRole[roleBucket]?.push(...tags);
+    }
+
+    // Record cross-game path danger spot where this bot died so future games route around or flush it
+    const pmDeath = ensurePersistentPathMemory();
+    const dList = pmDeath[bot.team]?.dangerNodes;
+    if (Array.isArray(dList) && Number.isFinite(bot.x) && Number.isFinite(bot.y)) {
+        const dPhase = c4State.isPlanted ? 'POST_PLANT' : 'PRE_PLANT';
+        const dWeight = isPlayerKill ? 1.0 : 0.7;
+        const existingDanger = dList.find(d => d && d.phase === dPhase && Math.hypot(d.x - bot.x, d.y - bot.y) < 135);
+        if (existingDanger) {
+            existingDanger.x = Math.round(existingDanger.x * 0.65 + bot.x * 0.35);
+            existingDanger.y = Math.round(existingDanger.y * 0.65 + bot.y * 0.35);
+            existingDanger.deaths = Number(Math.min(10, (existingDanger.deaths || 1) + dWeight).toFixed(2));
+            existingDanger.lastRound = (brain.roundsProcessed || 0) + 1;
+        } else {
+            dList.push({
+                x: Math.round(bot.x),
+                y: Math.round(bot.y),
+                phase: dPhase,
+                deaths: dWeight,
+                lastRound: (brain.roundsProcessed || 0) + 1
+            });
+            if (dList.length > 20) {
+                dList.sort((a, b) => (b.deaths || 0) - (a.deaths || 0));
+                dList.length = 20;
+            }
+        }
     }
 
     brain.recentReflections.unshift({
@@ -8024,6 +8188,45 @@ function finalizeRoundReflection() {
         evaluatePendingApocalypseCasts(true, tWon ? 'T' : 'CT');
         applyRetroactiveApocalypseWinCredit(tWon ? 'T' : 'CT');
         updateEnemyMacroProfileAtRoundEnd();
+
+        // Update cross-game persistent path fitness for T nodes/prongs and CT retake portals
+        const pmEnd = ensurePersistentPathMemory();
+        const updatePathBucket = (bucketMap, idSet, outcomeFit) => {
+            if (!bucketMap || !idSet) return;
+            idSet.forEach(key => {
+                const prev = bucketMap[key] || { trials: 0, fitness: 0.50, lastRound: 0 };
+                prev.trials = (prev.trials || 0) + 1;
+                const alpha = prev.trials <= 4 ? 0.26 : 0.14;
+                prev.fitness = Number(clamp((prev.fitness ?? 0.50) * (1 - alpha) + outcomeFit * alpha, 0.08, 0.94).toFixed(3));
+                prev.lastRound = brain.roundsProcessed;
+                bucketMap[key] = prev;
+            });
+        };
+        const tPathFit = tWon ? 0.90 : (c4State.isPlanted ? 0.42 : 0.14);
+        const ctPortalFit = ctWon ? 0.92 : 0.16;
+        updatePathBucket(pmEnd.T.nodes, roundCtx.usedPaths?.T?.nodes, tPathFit);
+        updatePathBucket(pmEnd.T.prongs, roundCtx.usedPaths?.T?.prongs, tPathFit);
+        if (c4State.isPlanted || c4State.plantSite) {
+            updatePathBucket(pmEnd.CT.portals, roundCtx.usedPaths?.CT?.portals, ctPortalFit);
+        }
+        if (brain.roundsProcessed % 5 === 0) {
+            for (const side of ['T', 'CT']) {
+                pmEnd[side].dangerNodes = (pmEnd[side].dangerNodes || [])
+                    .map(d => (brain.roundsProcessed - (d.lastRound || 0)) >= 6
+                        ? { ...d, deaths: Number(((d.deaths || 1) * 0.85).toFixed(2)) }
+                        : d)
+                    .filter(d => (d.deaths || 0) >= 0.65);
+            }
+            if (brain.persistentCTChokes) {
+                for (const cId in brain.persistentCTChokes) {
+                    const ch = brain.persistentCTChokes[cId];
+                    if ((brain.roundsProcessed - (ch.lastRound || 0)) >= 6) {
+                        ch.rushCount = Number(((ch.rushCount || 0) * 0.85).toFixed(2));
+                        if (ch.rushCount < 0.45) delete brain.persistentCTChokes[cId];
+                    }
+                }
+            }
+        }
     // Update fair in-match counter-memory (observed enemy contacts/plants + own failed strats/formations)
     syncMatchCounterReset();
     for (const k in matchCounter.failedStratsT) {
@@ -8452,6 +8655,8 @@ if (typeof window !== 'undefined') {
             playerMicroStyle: b.playerMicroStyle,
             spotCounterplay: b.spotCounterplay,
             persistentPostPlant: b.persistentPostPlant,
+            persistentCTChokes: b.persistentCTChokes,
+            persistentPathMemory: b.persistentPathMemory,
             apocalypseTacticalBrain: b.apocalypseTacticalBrain,
             recentReflections: b.recentReflections
         });
