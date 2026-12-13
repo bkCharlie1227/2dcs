@@ -1263,6 +1263,17 @@ export class AudioSynthesizer {
         this.sfxVolume = 1.0;
         this.radioVolume = 1.0;
         this.muted = false;
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const savedVol = JSON.parse(localStorage.getItem('cs2d_audio_settings_v1') || 'null');
+                if (savedVol && typeof savedVol === 'object') {
+                    if (Number.isFinite(savedVol.master)) this.masterVolume = Math.max(0, Math.min(1, savedVol.master));
+                    if (Number.isFinite(savedVol.sfx)) this.sfxVolume = Math.max(0, Math.min(1, savedVol.sfx));
+                    if (Number.isFinite(savedVol.radio)) this.radioVolume = Math.max(0, Math.min(1, savedVol.radio));
+                    if (typeof savedVol.muted === 'boolean') this.muted = savedVol.muted;
+                }
+            }
+        } catch (_) {}
 
         this.lobbyMusicSrc = encodeURI('./Mission Against Terror 2 (2013) Room Music.mp3');
         this.lobbyMusicBaseVolume = 0.45;
@@ -1718,9 +1729,22 @@ export class AudioSynthesizer {
         if (typeof sfx === 'number') this.sfxVolume = Math.max(0, Math.min(1, sfx));
         if (typeof radio === 'number') this.radioVolume = Math.max(0, Math.min(1, radio));
         if (typeof muted === 'boolean') this.muted = muted;
+        if (this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
         if (this.lobbyTrack && this.lobbyActive && this.lobbyFadeRaf === null) {
             this.lobbyTrack.volume = this._getLobbyTargetVolume();
         }
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem('cs2d_audio_settings_v1', JSON.stringify({
+                    master: this.masterVolume,
+                    sfx: this.sfxVolume,
+                    radio: this.radioVolume,
+                    muted: this.muted
+                }));
+            }
+        } catch (_) {}
     }
 
     getEffectiveSfxGain() {
