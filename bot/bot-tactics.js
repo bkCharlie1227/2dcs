@@ -4474,13 +4474,111 @@ function computePolylineDistance(points) {
     return total;
 }
 
+function findOffSightRetakeCover(bot, baseAnchor, portal, siteRect) {
+    const rad = bot.radius || TORSO_RADIUS;
+    const watchPt = portal.watchPos || { x: c4State.plantX, y: c4State.plantY };
+    const entryPt = portal.entryPos || baseAnchor;
+    const allies = (world.livingCT || []).filter(c => c && c !== bot && !c.isDead);
+
+    const hugNearestWall = (x, y) => {
+        let bestAng = null;
+        let bestDist = 88;
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+            const ca = Math.cos(a);
+            const sa = Math.sin(a);
+            for (let d = 8; d <= bestDist; d += 8) {
+                if (checkWallCollision(x + ca * d, y + sa * d, rad)) {
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestAng = a;
+                    }
+                    break;
+                }
+            }
+        }
+        if (bestAng === null) return { x, y, hasWall: false };
+        const ca = Math.cos(bestAng);
+        const sa = Math.sin(bestAng);
+        let lo = 0;
+        let hi = bestDist;
+        for (let k = 0; k < 5; k++) {
+            const mid = (lo + hi) * 0.5;
+            if (checkWallCollision(x + ca * mid, y + sa * mid, rad + 2.5)) hi = mid;
+            else lo = mid;
+        }
+        return { x: x + ca * lo, y: y + sa * lo, hasWall: true };
+    };
+
+    const rawCandidates = [{ x: baseAnchor.x, y: baseAnchor.y }];
+    for (let i = 0; i < TACTICAL_CORNERS.length; i++) {
+        const c = TACTICAL_CORNERS[i];
+        if (Math.hypot(c.x - baseAnchor.x, c.y - baseAnchor.y) <= 175) {
+            rawCandidates.push({ x: c.x, y: c.y });
+        }
+    }
+    for (const r of [48, 92, 138]) {
+        for (let i = 0; i < 12; i++) {
+            const ang = (i * Math.PI) / 6;
+            rawCandidates.push({
+                x: Math.max(70, Math.min(MAP.width - 70, baseAnchor.x + Math.cos(ang) * r)),
+                y: Math.max(70, Math.min(MAP.height - 70, baseAnchor.y + Math.sin(ang) * r))
+            });
+        }
+    }
+
+    let bestSpot = baseAnchor;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < rawCandidates.length; i++) {
+        const raw = rawCandidates[i];
+        if (checkWallCollision(raw.x, raw.y, rad + 2.5)) continue;
+        // Stay in the same approach corridor/room as baseAnchor so bots never tuck behind a divider wall
+        if (!getMapLineOfSight(raw.x, raw.y, baseAnchor.x, baseAnchor.y)) continue;
+
+        const hugged = hugNearestWall(raw.x, raw.y);
+        const cx = hugged.x;
+        const cy = hugged.y;
+
+        if (checkWallCollision(cx, cy, rad + 2.0)) continue;
+        if (isInsideExpandedSite(cx, cy, siteRect)) continue;
+        if (!getMapLineOfSight(cx, cy, baseAnchor.x, baseAnchor.y)) continue;
+        if (isInsideSmoke(cx, cy, 18)) continue;
+        if (world.firePatches.some(f => f.life > 0.5 && isPointInFire(cx, cy, f, 28))) continue;
+
+        const hiddenFromBomb = !getMapLineOfSight(cx, cy, c4State.plantX, c4State.plantY);
+        const hiddenFromWatch = !getMapLineOfSight(cx, cy, watchPt.x, watchPt.y);
+        const hiddenFromEntry = !getMapLineOfSight(cx, cy, entryPt.x, entryPt.y);
+
+        let score = -Math.hypot(cx - baseAnchor.x, cy - baseAnchor.y) * 0.35;
+        if (hiddenFromBomb) score += 220;
+        if (hiddenFromWatch) score += 180;
+        if (hiddenFromEntry) score += 125;
+        if (hugged.hasWall) score += 115;
+
+        // Spread staging teammates across distinct cover pockets so they don't stack on one pixel
+        for (let a = 0; a < allies.length; a++) {
+            const allyStage = allies[a].retakeAssignment?.stagePos;
+            if (!allyStage) continue;
+            const dAlly = Math.hypot(cx - allyStage.x, cy - allyStage.y);
+            if (dAlly < 95) score -= 240 + (95 - dAlly) * 2.5;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestSpot = { x: cx, y: cy };
+        }
+    }
+
+    return bestSpot;
+}
+
 function computeRetakeStagingData(bot, portal, siteRect) {
-    // If the portal defines a dedicated pre-breach cover anchor (with optional deep-flank viaPos),
-    // compute the real A* path distance through viaPos when the bot still needs to wrap around it
+    // Pick a true off-sight wall-hugged cover spot near the portal's staging corridor
     if (portal.preferredStagePos) {
-        const anchor = navCellToWorld(worldToNavCell(portal.preferredStagePos.x, portal.preferredStagePos.y));
+        const baseAnchor = navCellToWorld(worldToNavCell(portal.preferredStagePos.x, portal.preferredStagePos.y));
+        const anchor = findOffSightRetakeCover(bot, baseAnchor, portal, siteRect);
         const inFire = world.firePatches.some(f => f.life > 0.5 && isPointInFire(anchor.x, anchor.y, f, 24));
-        if (!inFire && !checkWallCollision(anchor.x, anchor.y, bot.radius + 4)) {
+        if (!inFire && !checkWallCollision(anchor.x, anchor.y, bot.radius + 2)) {
             let distToAnchor = 0;
             const rawVias = Array.isArray(portal.viaPoints) && portal.viaPoints.length > 0
                 ? portal.viaPoints
@@ -4857,9 +4955,9 @@ export function updateCTRetakeMacro(dt) {
         return;
     }
 
-    const mainStagedCount = mainBots.filter(b => (b.retakeAssignment?.eta ?? 0) <= 0.85).length;
-    const flankReady = flankBots.length === 0 || flankBots.some(b => (b.retakeAssignment?.eta ?? 0) <= 1.35);
-    const hasActiveDeepFlanker = flankBots.some(b => b.retakeAssignment?.isDeepFlank && (b.retakeAssignment?.eta ?? 0) > 1.35);
+    const mainStagedCount = mainBots.filter(b => (b.retakeAssignment?.eta ?? 0) <= 0.95).length;
+    const flankReady = flankBots.length === 0 || flankBots.some(b => (b.retakeAssignment?.eta ?? 0) <= 1.75);
+    const hasActiveDeepFlanker = flankBots.some(b => b.retakeAssignment?.isDeepFlank && (b.retakeAssignment?.eta ?? 0) > 1.75);
 
     // Abort staging immediately on solo CT, bomb-clock floor, or if a CT is already physically inside the planted bombsite
     const anyBotAlreadyOnSite = ctBots.some(b => isInsideExpandedSite(b.x, b.y, siteRect));
@@ -4921,7 +5019,7 @@ export function updateCTRetakeMacro(dt) {
     const totalStaged = ctBots.filter(b => (b.retakeAssignment?.eta ?? 0) <= 0.85).length;
     if (totalStaged >= 1) {
         ctPincerState.stagingTimer += dt;
-        const maxStageWait = hasActiveDeepFlanker ? 8.2 : 4.2;
+        const maxStageWait = hasActiveDeepFlanker ? 5.5 : 3.0;
         if (ctPincerState.stagingTimer >= maxStageWait) {
             beginFlushOrSwing();
         }
