@@ -244,6 +244,11 @@ export function renderBotMutationPopup(ctx, char) {
     const el = nowSec - pop.startTime;
     const dur = pop.duration || MUTATION_POPUP_DURATION;
 
+    if (!Number.isFinite(char.x) || !Number.isFinite(char.y) || !Number.isFinite(el) || !Number.isFinite(dur) || dur <= 0) {
+        char._mutationPopup = null;
+        return;
+    }
+
     if (el < 0 || el >= dur) {
         if (el >= dur) char._mutationPopup = null;
         return;
