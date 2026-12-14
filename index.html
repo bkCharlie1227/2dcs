@@ -960,10 +960,26 @@
                         <div class="text-[11px] text-gray-400 mt-0.5">Eliminated <1s After Spotting Bot at 100 HP</div>
                     </div>
                 </div>
+
+                <!-- 天啟 Exclusive Row: Ability Eliminations (Visible only when ☄️ 天啟 tab is active) -->
+                <div id="ach-apocalypse-abilities-section" class="hidden mt-5 p-4 rounded-2xl bg-gradient-to-b from-rose-950/30 to-black/70 border border-rose-500/35 shadow-xl">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-black tracking-widest text-amber-300 uppercase">☄️ 天啟異能擊殺統計</span>
+                            <span id="ach-apoc-ability-total" class="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-400/40 text-[10px] font-mono font-black text-rose-200">
+                                TOTAL: 0 KILLS
+                            </span>
+                        </div>
+                        <span class="text-[10px] font-bold tracking-wider text-rose-200/75">
+                            計入異能生效期間及結束後 3 秒內之擊殺
+                        </span>
+                    </div>
+                    <div id="ach-apocalypse-abilities-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"></div>
+                </div>
             </div>
 
             <!-- BOTTOM HALF: Lifetime Totals, Weapon-Type Breakdown & Masteries -->
-            <div class="border-t border-amber-500/25 pt-4 space-y-4">
+            <div class="border-t border-amber-500/25 pt-5 space-y-5">
                 <div class="text-[11px] font-black tracking-widest text-amber-400 uppercase">
                     LIFETIME COMBAT TOTALS, WEAPON STATS & MASTERIES
                 </div>
