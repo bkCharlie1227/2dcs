@@ -689,26 +689,68 @@ function escapeActiveFire(bot, dt) {
             escapeSpeed *= currentTagMult;
         }
         const stepDist = escapeSpeed * dt;
+    if (checkWallCollision(bot.x, bot.y, bot.radius)) {
+        ejectFromWall(bot);
+    }
 
-    for (let i = 0; i < offsets.length; i++) {
-        const ang = baseExitAngle + offsets[i];
+    const s = (bot._fireEscapeDir && world.gameTime < (bot._fireEscapeUntil || 0))
+        ? bot._fireEscapeDir
+        : ((bot.id % 2 === 0) ? 1 : -1);
+
+    const commitFireEscape = (ang, dirSign = 0) => {
         const nx = bot.x + Math.cos(ang) * stepDist;
         const ny = bot.y + Math.sin(ang) * stepDist;
-        if (!checkWallCollision(nx, ny, bot.radius)) {
-            const newDist = Math.hypot(nx - closestFire.x, ny - closestFire.y);
-            if (newDist >= minDist - 0.5) {
-                bot.prevX = bot.x;
-                bot.prevY = bot.y;
-                bot.x = nx;
-                bot.y = ny;
-                bot.vx = Math.cos(ang) * escapeSpeed;
-                bot.vy = Math.sin(ang) * escapeSpeed;
-                bot.isMoving = true;
-                bot.isCrouching = false;
-                bot.isSilentWalking = false;
-                bot.currentPath = [];
-                return true;
-            }
+        if (checkWallCollision(nx, ny, bot.radius)) return false;
+        if (dirSign !== 0) {
+            bot._fireEscapeDir = dirSign;
+            bot._fireEscapeUntil = world.gameTime + 0.45;
+        }
+        bot.prevX = bot.x;
+        bot.prevY = bot.y;
+        bot.x = nx;
+        bot.y = ny;
+        bot.vx = Math.cos(ang) * escapeSpeed;
+        bot.vy = Math.sin(ang) * escapeSpeed;
+        bot.isMoving = true;
+        bot.isCrouching = false;
+        bot.isSilentWalking = false;
+        bot.currentPath = [];
+        return true;
+    };
+
+    // Pass 1: Clear away-hemisphere exit with 26px corridor lookahead (never runs into dead-end wall lips)
+    const primaryOffsets = [0, 0.45 * s, -0.45 * s, 0.9 * s, -0.9 * s, 1.35 * s, -1.35 * s];
+    for (let i = 0; i < primaryOffsets.length; i++) {
+        const off = primaryOffsets[i];
+        const ang = normalizeAngle(baseExitAngle + off);
+        const probeX = bot.x + Math.cos(ang) * 26;
+        const probeY = bot.y + Math.sin(ang) * 26;
+        if (checkWallCollision(probeX, probeY, bot.radius + 2)) continue;
+        const newDist = Math.hypot((bot.x + Math.cos(ang) * stepDist) - closestFire.x, (bot.y + Math.sin(ang) * stepDist) - closestFire.y);
+        if (newDist >= minDist - 0.5 && commitFireEscape(ang, off === 0 ? 0 : Math.sign(off))) {
+            return true;
+        }
+    }
+
+    // Pass 2: Corner escape across wider angles (lets bots trapped in a cubby run OUT along the open hallway)
+    const wideOffsets = [1.65 * s, -1.65 * s, 2.05 * s, -2.05 * s, 2.45 * s, -2.45 * s, 2.85 * s, -2.85 * s, Math.PI];
+    for (let i = 0; i < wideOffsets.length; i++) {
+        const off = wideOffsets[i];
+        const ang = normalizeAngle(baseExitAngle + off);
+        const probeX = bot.x + Math.cos(ang) * 24;
+        const probeY = bot.y + Math.sin(ang) * 24;
+        if (checkWallCollision(probeX, probeY, bot.radius + 2)) continue;
+        if (commitFireEscape(ang, off === Math.PI ? s : Math.sign(off))) {
+            return true;
+        }
+    }
+
+    // Pass 3: Tight 1-step fallback if tightly wedged near crates
+    for (let i = 0; i < 16; i++) {
+        const off = (i === 0) ? 0 : ((i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8) * s);
+        const ang = normalizeAngle(baseExitAngle + off);
+        if (commitFireEscape(ang, off === 0 ? 0 : Math.sign(off))) {
+            return true;
         }
     }
     return false;
