@@ -145,6 +145,13 @@ export const playerProfile = {
             maxMatchHeadshots: 0,
             instaDeletedCount: 0
         }
+    },
+    apocalypseAbilityKills: {
+        SIXTH_SENSE: 0,
+        ADRENALINE: 0,
+        PRIME_UTILITY: 0,
+        SHADOW_CLONE: 0,
+        HUNTER_INSTINCT: 0
     }
 };
 
@@ -242,6 +249,12 @@ export function loadPlayerProfile() {
             } else if (parsed.records && typeof parsed.records === "object") {
                 // Migrate legacy pre-difficulty career records into EXPERT
                 hydrateRecordBucket(playerProfile.recordsByDifficulty.EXPERT, parsed.records);
+            }
+            if (parsed.apocalypseAbilityKills && typeof parsed.apocalypseAbilityKills === "object") {
+                APOCALYPSE_ABILITY_ORDER.forEach(abKey => {
+                    const val = parsed.apocalypseAbilityKills[abKey];
+                    playerProfile.apocalypseAbilityKills[abKey] = Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
+                });
             }
         }
     } catch (e) {
@@ -1630,6 +1643,16 @@ export function initHUDListeners() {
             }
         });
 
+        if (String(world.difficulty || "").toUpperCase() === "APOCALYPSE") {
+            const windows = apocalypseState.playerAbilityKillWindowUntil || {};
+            const now = world.gameTime;
+            APOCALYPSE_ABILITY_ORDER.forEach(abKey => {
+                if ((windows[abKey] || 0) >= now) {
+                    playerProfile.apocalypseAbilityKills[abKey] = (playerProfile.apocalypseAbilityKills[abKey] || 0) + 1;
+                }
+            });
+        }
+
         if (category === "rifle") {
             const xp = Math.max(1, Math.round(75 * xpMult));
             playerProfile.masteryXP.rifle += xp;
@@ -1940,6 +1963,14 @@ export function closeAchievementHallModal() {
     document.getElementById("achievement-hall-modal")?.classList.add("hidden");
 }
 
+const APOCALYPSE_ACH_CARD_STYLE = {
+    SIXTH_SENSE:     { icon: "👁️", windowTag: "3s + 3s",      border: "border-red-500/40",    accent: "text-red-300",    bg: "from-red-950/40 to-black/80" },
+    ADRENALINE:      { icon: "⚡", windowTag: "2s+ + 3s",     border: "border-sky-500/40",    accent: "text-sky-300",    bg: "from-sky-950/40 to-black/80" },
+    PRIME_UTILITY:   { icon: "💥", windowTag: "強化道具 + 3s", border: "border-amber-400/40",  accent: "text-amber-300",  bg: "from-amber-950/40 to-black/80" },
+    SHADOW_CLONE:    { icon: "👥", windowTag: "3s + 3s",      border: "border-purple-500/40", accent: "text-purple-300", bg: "from-purple-950/40 to-black/80" },
+    HUNTER_INSTINCT: { icon: "🎯", windowTag: "1s/0.5s + 3s", border: "border-orange-500/40", accent: "text-orange-300", bg: "from-orange-950/40 to-black/80" }
+};
+
 export function renderAchievementHall() {
     const activeStyles = {
         ALL:        "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-amber-500 text-black cursor-pointer transition-all shadow",
@@ -1979,6 +2010,59 @@ export function renderAchievementHall() {
             curStreakEl.innerText = `Current Streak: ${r.currentWinStreak} • 天啟 LV.${apocSt.level}/${apocSt.maxLevel}`;
         } else {
             curStreakEl.innerText = `Current Streak: ${r.currentWinStreak}`;
+        }
+    }
+
+    // 天啟 Tab Exclusive: 5-Ability Elimination Row (Active + 3s After Expiry)
+    const apocSection = document.getElementById("ach-apocalypse-abilities-section");
+    const apocList = document.getElementById("ach-apocalypse-abilities-list");
+    const apocTotalEl = document.getElementById("ach-apoc-ability-total");
+    if (apocSection) {
+        const showApocAbilities = achievementRecordsFilter === "APOCALYPSE";
+        apocSection.classList.toggle("hidden", !showApocAbilities);
+
+        if (showApocAbilities && apocList) {
+            apocList.innerHTML = "";
+            let totalAbilityKills = 0;
+
+            APOCALYPSE_ABILITY_ORDER.forEach(abKey => {
+                const meta = APOCALYPSE_ABILITY_META[abKey];
+                const style = APOCALYPSE_ACH_CARD_STYLE[abKey] || {
+                    icon: "☄️",
+                    windowTag: "+3s",
+                    border: "border-rose-500/40",
+                    accent: "text-rose-300",
+                    bg: "from-rose-950/40 to-black/80"
+                };
+                const kills = playerProfile.apocalypseAbilityKills?.[abKey] || 0;
+                totalAbilityKills += kills;
+
+                const card = document.createElement("div");
+                card.className = `bg-gradient-to-b ${style.bg} p-4 rounded-xl border ${style.border} shadow-lg flex flex-col justify-between gap-3`;
+                card.innerHTML = `
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="text-sm font-black ${style.accent} leading-tight">${style.icon} ${meta ? meta.name : abKey}</div>
+                            <div class="text-[9px] font-mono text-gray-400 tracking-wider mt-0.5 truncate">${meta ? meta.enName : abKey}</div>
+                        </div>
+                        <span class="shrink-0 px-1.5 py-0.5 rounded bg-black/70 border border-white/10 text-[9px] font-mono text-gray-300">
+                            ${style.windowTag}
+                        </span>
+                    </div>
+                    <div class="flex items-baseline gap-1.5 pt-1">
+                        <span class="text-2xl font-black text-white leading-none">${kills.toLocaleString()}</span>
+                        <span class="text-[10px] font-bold tracking-wider text-gray-400 uppercase">${kills === 1 ? "KILL" : "KILLS"}</span>
+                    </div>
+                    <div class="border-t border-white/10 pt-2 text-[10px] text-gray-400">
+                        生效期間 & 結束後 3s
+                    </div>
+                `;
+                apocList.appendChild(card);
+            });
+
+            if (apocTotalEl) {
+                apocTotalEl.innerText = `TOTAL: ${totalAbilityKills.toLocaleString()} ${totalAbilityKills === 1 ? "KILL" : "KILLS"}`;
+            }
         }
     }
 
