@@ -91,6 +91,20 @@ function playApocalypseCastSound(abilityKey) {
     });
 }
 
+const APOCALYPSE_KILL_GRACE_SEC = 3.0;
+
+function setPlayerAbilityKillWindow(abilityKey, expiresAt) {
+    if (!abilityKey || !Number.isFinite(expiresAt)) return;
+    if (!apocalypseState.playerAbilityKillWindowUntil) {
+        apocalypseState.playerAbilityKillWindowUntil = {};
+    }
+    const targetUntil = expiresAt + APOCALYPSE_KILL_GRACE_SEC;
+    apocalypseState.playerAbilityKillWindowUntil[abilityKey] = Math.max(
+        apocalypseState.playerAbilityKillWindowUntil[abilityKey] || 0,
+        targetUntil
+    );
+}
+
 export function enforceHunterAWPCap(entity, now = world.gameTime) {
     if (!entity || (entity.hunterInstinctUntil || 0) <= now) return;
     if (entity.getEquippedKey?.() !== "AWP") return;
@@ -99,6 +113,10 @@ export function enforceHunterAWPCap(entity, now = world.gameTime) {
     const awpCap = (entity.hunterInstinctCastAt || now) + awpDur;
     if (entity.hunterInstinctUntil > awpCap) {
         entity.hunterInstinctUntil = awpCap;
+        if (entity === world.player && apocalypseState.playerAbilityKillWindowUntil) {
+            apocalypseState.playerAbilityKillWindowUntil[APOCALYPSE_ABILITIES.HUNTER_INSTINCT] =
+                Math.max(now, awpCap) + APOCALYPSE_KILL_GRACE_SEC;
+        }
     }
     if (entity.hunterInstinctUntil <= now) {
         entity.hunterInstinctUntil = 0;
@@ -449,6 +467,7 @@ export function consumePrimeUtilityOnThrow(caster, thrownKey) {
         const tCat = metaRec?.timingCategory || ctx.timingCategory || 'PRE_PLANT_EXEC';
         onEvoApocalypseAbilityCast(caster, APOCALYPSE_ABILITIES.PRIME_UTILITY, sit, metaRec?.stanceObj || null, tCat, thrownKey);
     } else if (caster === world.player) {
+        setPlayerAbilityKillWindow(APOCALYPSE_ABILITIES.PRIME_UTILITY, now);
         const pCtx = classifyPlayerAbilityContext(caster, now);
         onEvoApocalypseAbilityCast(caster, APOCALYPSE_ABILITIES.PRIME_UTILITY, pCtx.situation, null, pCtx.timingCategory, thrownKey, pCtx.counteredEnemyAbility);
     }
@@ -534,17 +553,28 @@ export function activateApocalypseAbility(caster, abilityKey, triggerReason = "M
             now + dur
         );
         caster.sixthSenseCastUntil = now + dur;
+        if (caster === world.player) setPlayerAbilityKillWindow(abilityKey, now + dur);
         syncSixthSenseIntel(caster.team);
     } else if (abilityKey === APOCALYPSE_ABILITIES.ADRENALINE) {
-        caster.adrenalineUntil = now + (meta.duration ?? 2.0);
+        const dur = meta.duration ?? 2.0;
+        caster.adrenalineUntil = now + dur;
+        if (caster === world.player) setPlayerAbilityKillWindow(abilityKey, caster.adrenalineUntil);
     } else if (abilityKey === APOCALYPSE_ABILITIES.SHADOW_CLONE) {
         const cloneStance = stanceObj?.stance || "BAIT_CROSSFIRE";
         spawnTwoShadowClones(caster, cloneStance);
+        if (caster === world.player) {
+            caster._apocClonesActive = true;
+            setPlayerAbilityKillWindow(abilityKey, now + (meta.duration ?? 3.0));
+        }
     } else if (abilityKey === APOCALYPSE_ABILITIES.HUNTER_INSTINCT) {
         const isAWP = caster.getEquippedKey?.() === "AWP";
         const dur = isAWP ? (meta.awpDuration ?? 0.5) : (meta.duration ?? 1.0);
         caster.hunterInstinctCastAt = now;
         caster.hunterInstinctUntil = now + dur;
+        if (caster === world.player) {
+            caster._apocHunterWasActive = true;
+            setPlayerAbilityKillWindow(abilityKey, caster.hunterInstinctUntil);
+        }
     }
 
     if (caster.isBot) {
@@ -1180,6 +1210,48 @@ function evaluateBotAllySixthSenseExploit(bot, now) {
 export function updateApocalypseRuntime(dt) {
     if (!isApocalypseMode()) return;
     const now = world.gameTime;
+
+    // 0. Sync exact player ability expiration + 3s grace windows (handles Adrenaline extensions, early Clone/Hunter ends & live Prime grenades)
+    const p = world.player;
+    if (p) {
+        const winMap = apocalypseState.playerAbilityKillWindowUntil || (apocalypseState.playerAbilityKillWindowUntil = {});
+
+        if ((p.adrenalineUntil || 0) > now) {
+            setPlayerAbilityKillWindow(APOCALYPSE_ABILITIES.ADRENALINE, p.adrenalineUntil);
+        }
+
+        if ((p.hunterInstinctUntil || 0) > now) {
+            p._apocHunterWasActive = true;
+            setPlayerAbilityKillWindow(APOCALYPSE_ABILITIES.HUNTER_INSTINCT, p.hunterInstinctUntil);
+        } else if (p._apocHunterWasActive) {
+            p._apocHunterWasActive = false;
+            winMap[APOCALYPSE_ABILITIES.HUNTER_INSTINCT] = Math.min(
+                winMap[APOCALYPSE_ABILITIES.HUNTER_INSTINCT] || (now + APOCALYPSE_KILL_GRACE_SEC),
+                now + APOCALYPSE_KILL_GRACE_SEC
+            );
+        }
+
+        const hasLivePlayerClone = (apocalypseState.clones || []).some(
+            cl => cl && cl.owner === p && !cl.isDead && !cl.fadingOut
+        );
+        if (hasLivePlayerClone) {
+            p._apocClonesActive = true;
+        } else if (p._apocClonesActive) {
+            p._apocClonesActive = false;
+            winMap[APOCALYPSE_ABILITIES.SHADOW_CLONE] = Math.min(
+                winMap[APOCALYPSE_ABILITIES.SHADOW_CLONE] || (now + APOCALYPSE_KILL_GRACE_SEC),
+                now + APOCALYPSE_KILL_GRACE_SEC
+            );
+        }
+
+        const hasLivePrimeEffect =
+            (world.grenades || []).some(g => g && g.isPrimeUtility && g.owner === p) ||
+            (world.firePatches || []).some(f => f && f.isPrimeUtility && f.owner === p && f.life > 0.05) ||
+            (world.smokeClouds || []).some(c => c && c.isPrimeUtility && c.owner === p && c.life > 0.05);
+        if (hasLivePrimeEffect) {
+            setPlayerAbilityKillWindow(APOCALYPSE_ABILITIES.PRIME_UTILITY, now);
+        }
+    }
 
     // 1. Keep Sixth Sense team intel refreshed every tick while active
     if ((apocalypseState.sixthSenseUntilByTeam.CT || 0) > now) {
