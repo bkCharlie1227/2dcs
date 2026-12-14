@@ -8621,7 +8621,7 @@ function finalizeRoundReflection() {
             for (const pName in rrzMap) {
                 if (!Array.isArray(rrzMap[pName])) continue;
                 rrzMap[pName].forEach(sp => {
-                    (brain.roundsProcessed - (sp.lastRound || sp.lastUsedRound || 0)) >= 8
+                    if ((brain.roundsProcessed - (sp.lastRound || sp.lastUsedRound || 0)) >= 8) {
                         sp.fitness = Number((0.50 + ((sp.fitness ?? 0.50) - 0.50) * 0.90).toFixed(3));
                     }
                 });
