@@ -781,18 +781,19 @@ function renderAWPScopeOverlay(ctx, screenWidth, screenHeight, scopeLevel = 1) {
 /* ==========================================================================
    MODULAR WORLD RENDER PASSES
    ========================================================================== */
-   let _bakedMapImg = null;
-let _bakedMapBlobUrl = null;
-let _bakedMapBaking = false;
-let _bakedMapFontHooked = false;
-
-function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+   function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
     return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
 function drawStaticMapDirect(g, vx, vy, vw, vh) {
-    g.fillStyle = MAP.bgColor;
-    g.fillRect(0, 0, MAP.width, MAP.height);
+    const bx = Math.max(0, vx);
+    const by = Math.max(0, vy);
+    const bw = Math.min(MAP.width, vx + vw) - bx;
+    const bh = Math.min(MAP.height, vy + vh) - by;
+    if (bw > 0 && bh > 0) {
+        g.fillStyle = MAP.bgColor;
+        g.fillRect(bx, by, bw, bh);
+    }
 
     if (MAP.shadedZones && MAP.shadedZones.length > 0) {
         for (let i = 0; i < MAP.shadedZones.length; i++) {
@@ -836,6 +837,7 @@ function drawStaticMapDirect(g, vx, vy, vw, vh) {
         g.textAlign = "center";
         for (let i = 0; i < MAP.areas.length; i++) {
             const area = MAP.areas[i];
+            if (area.x + 180 < vx || area.x - 180 > vx + vw || area.y + 40 < vy || area.y - 40 > vy + vh) continue;
             if (area.label.toLowerCase().includes("site") || area.label.toLowerCase().includes("boom")) {
                 g.font = "900 24px 'Share Tech Mono'";
                 g.fillStyle = "#ff3333";
@@ -876,95 +878,13 @@ function drawStaticMapDirect(g, vx, vy, vw, vh) {
     }
 }
 
-function bakeStaticMapImage(forceRebake = false) {
-    if (typeof document === "undefined") return;
-    if (_bakedMapBaking) return;
-    if (_bakedMapImg && !forceRebake) return;
-
-    if (!_bakedMapFontHooked && document.fonts?.ready) {
-        _bakedMapFontHooked = true;
-        document.fonts.ready.then(() => bakeStaticMapImage(true));
-    }
-
-    _bakedMapBaking = true;
-    const c = document.createElement("canvas");
-    c.width = MAP.width;
-    c.height = MAP.height;
-    const g = c.getContext("2d");
-    if (!g) {
-        _bakedMapBaking = false;
-        return;
-    }
-
-    drawStaticMapDirect(g, 0, 0, MAP.width, MAP.height);
-
-    const commitImage = (src, blobUrl = null) => {
-        const img = new Image();
-        img.onload = () => {
-            if (_bakedMapBlobUrl && _bakedMapBlobUrl !== blobUrl) {
-                try { URL.revokeObjectURL(_bakedMapBlobUrl); } catch (_) {}
-            }
-            _bakedMapImg = img;
-            _bakedMapBlobUrl = blobUrl;
-            _bakedMapBaking = false;
-        };
-        img.onerror = () => {
-            if (blobUrl) {
-                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-            }
-            _bakedMapBaking = false;
-        };
-        img.src = src;
-        // Free the temporary offscreen canvas immediately so GPU GC never touches it
-        c.width = 0;
-        c.height = 0;
-    };
-
-    if (typeof c.toBlob === "function") {
-        c.toBlob((blob) => {
-            if (!blob) {
-                c.width = 0;
-                c.height = 0;
-                _bakedMapBaking = false;
-                return;
-            }
-            const url = URL.createObjectURL(blob);
-            commitImage(url, url);
-        }, "image/png");
-    } else {
-        try {
-            commitImage(c.toDataURL("image/png"), null);
-        } catch (_) {
-            c.width = 0;
-            c.height = 0;
-            _bakedMapBaking = false;
-        }
-    }
-}
-
 function renderMapLayer(ctx, view, isLobby = false) {
-    const vx = view ? view.x : 0;
-    const vy = view ? view.y : 0;
-    const vw = view ? view.w : MAP.width;
-    const vh = view ? view.h : MAP.height;
+    const vx = (view && Number.isFinite(view.x)) ? view.x : 0;
+    const vy = (view && Number.isFinite(view.y)) ? view.y : 0;
+    const vw = (view && Number.isFinite(view.w) && view.w > 0) ? view.w : MAP.width;
+    const vh = (view && Number.isFinite(view.h) && view.h > 0) ? view.h : MAP.height;
 
-    if (!_bakedMapImg && !_bakedMapBaking) {
-        bakeStaticMapImage(false);
-    }
-
-    if (_bakedMapImg && _bakedMapImg.complete && _bakedMapImg.naturalWidth > 0) {
-        const sx = Math.max(0, Math.floor(vx));
-        const sy = Math.max(0, Math.floor(vy));
-        const ex = Math.min(MAP.width, Math.ceil(vx + vw));
-        const ey = Math.min(MAP.height, Math.ceil(vy + vh));
-        const sw = ex - sx;
-        const sh = ey - sy;
-        if (sw > 0 && sh > 0) {
-            ctx.drawImage(_bakedMapImg, sx, sy, sw, sh, sx, sy, sw, sh);
-        }
-    } else {
-        drawStaticMapDirect(ctx, vx, vy, vw, vh);
-    }
+    drawStaticMapDirect(ctx, vx, vy, vw, vh);
 
     if (!isLobby) {
         for (let i = 0; i < world.decals.length; i++) {
@@ -1528,6 +1448,17 @@ function renderCharacterWeapon(ctx, char, mountX, mountY, mountAngle, t, hands) 
 }
 
 let _goldApexAuraCanvas = null;
+
+export function onCanvasContextRestored() {
+    if (_goldApexAuraCanvas) {
+        _goldApexAuraCanvas.width = 0;
+        _goldApexAuraCanvas.height = 0;
+        _goldApexAuraCanvas = null;
+    }
+    if (renderEffectsAndVision._pVisCache) {
+        renderEffectsAndVision._pVisCache.clear();
+    }
+}
 
 function getGoldApexAuraCanvas() {
     if (_goldApexAuraCanvas || typeof document === "undefined") return _goldApexAuraCanvas;
