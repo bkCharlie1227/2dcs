@@ -698,7 +698,7 @@ function buildBotApocalypseContext(bot, now) {
         (bot.team === "CT" && !c4State.isPlanted && inContact)) {
         activeSituations.push('SITE_HOLD');
     }
-    (callerRole?.startsWith("AWP_ATTACK_") || callerRole === "AWP_PINCH")
+    if (callerRole?.startsWith("AWP_ATTACK_") ||
         callerRole === "AWP_PINCH" || callerRole === "ATTACK_EXECUTE" || callerRole === "PROTECT_CARRIER" ||
         (bot.team === "T" && !c4State.isPlanted && (bot.executePhase === "BREACH" || bot.isApproachingSite || inContact))) {
         activeSituations.push('SITE_ATTACK');
@@ -1129,7 +1129,7 @@ function evaluateBotApocalypseCounterplay(bot, dt, now) {
                 bot.areaControlState = null;
             }
             if (tactic === 'TUCK_HARD_COVER' && st.enemyAbility === 'HUNTER_INSTINCT') {
-                bot._apocHunterBaitReSwing = {tuckPos: st.coverPt,
+                bot._apocHunterBaitReSwing = {
                     x: st.threatX,
                     y: st.threatY,
                     tuckPos: st.coverPt,
