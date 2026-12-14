@@ -286,6 +286,7 @@ export const apocalypseState = {
     playerUsedAbilities: [],
     playerUsedThisRound: false,
     usedByEntityId: {},
+    playerAbilityKillWindowUntil: {},
     sixthSenseUntilByTeam: { CT: 0, T: 0 },
     clones: []
 };
@@ -472,6 +473,7 @@ export function resetApocalypseRoundState() {
     apocalypseState.playerUsedAbilities = [];
     apocalypseState.playerUsedThisRound = false;
     apocalypseState.usedByEntityId = {};
+    apocalypseState.playerAbilityKillWindowUntil = {};
     apocalypseState.sixthSenseUntilByTeam = { CT: 0, T: 0 };
     apocalypseState.clones = [];
     const chars = world.allCharacters || [];
