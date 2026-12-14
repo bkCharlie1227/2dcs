@@ -395,6 +395,20 @@ export function startNewMatch(selectedTeam) {
         STRENGTHEN_B: 1.0
     };
     resetTacticalIntelForRound(true);
+    resetApocalypseRoundState();
+    world.decals = [];
+    world.killFinishers = [];
+    world.botKillBanners = [];
+    world.hitmarkers = [];
+    world.directionalIndicators = [];
+    world.activeKillBanner = null;
+    world.activeStreakBanner = null;
+    world.cameraShake = 0;
+    world.cameraRecoilX = 0;
+    world.cameraRecoilY = 0;
+    world.cameraZoom = 1.0;
+    const kfStart = document.getElementById('killfeed');
+    if (kfStart) kfStart.innerHTML = '';
 
     window.dispatchEvent(new CustomEvent('cs:matchStart'));
 
@@ -591,7 +605,15 @@ export function startRound() {
     matchState.freezeTimer = 10;
     matchState.roundTimer = 115;
     world.activeKillBanner = null;
+    world.activeStreakBanner = null;
     world.botKillBanners = [];
+    world.killFinishers = [];
+    world.hitmarkers = [];
+    world.directionalIndicators = [];
+    world.decals = [];
+    resetApocalypseRoundState();
+    const kfRound = document.getElementById('killfeed');
+    if (kfRound) kfRound.innerHTML = '';
 
     world.squadHelpSignals = [];
     world.teamUtilityReservations = [];
