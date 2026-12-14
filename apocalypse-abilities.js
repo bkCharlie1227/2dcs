@@ -694,11 +694,12 @@ function buildBotApocalypseContext(bot, now) {
     }
     if (bot.isHoldingSiteGuard || bot.isHoldingCrossfire || bot.executePhase === "DEFEND_BOMB" ||
         callerRole === "ANCHOR_HOLD" || callerRole === "AWP_PREVENT_HOLD" ||
+        callerRole === "POST_DEFEND" || callerRole === "POST_PLAY_TIME" ||
         (bot.team === "CT" && !c4State.isPlanted && inContact)) {
         activeSituations.push('SITE_HOLD');
     }
-    if (callerRole === "PINCH_SWING" || callerRole === "COLLAPSE_HELP" || callerRole?.startsWith("AWP_ATTACK_") ||
-        callerRole === "PROTECT_CARRIER" ||
+    (callerRole?.startsWith("AWP_ATTACK_") || callerRole === "AWP_PINCH")
+        callerRole === "AWP_PINCH" || callerRole === "ATTACK_EXECUTE" || callerRole === "PROTECT_CARRIER" ||
         (bot.team === "T" && !c4State.isPlanted && (bot.executePhase === "BREACH" || bot.isApproachingSite || inContact))) {
         activeSituations.push('SITE_ATTACK');
     }
@@ -971,8 +972,16 @@ function isBotLockedByCallerOrObjective(bot) {
         ? (world.ctCallerState?.round === matchState.roundNumber ? world.ctCallerState.directives?.[bot.id]?.role : null)
         : (world.tCallerState?.round === matchState.roundNumber ? world.tCallerState.directives?.[bot.id]?.role : null);
     if (!callerRole) return false;
-    // Yield to active Caller movement/retake/attack directives so Apocalypse counterplay never fights Caller orders
-    return callerRole !== "ANCHOR_HOLD" && callerRole !== "POST_HARASS" && callerRole !== "DROP_C4_GUARD";
+    // T-side macro orders keep personal Apocalypse counterplay & Sixth Sense exploits active (only hard objective locks block)
+    if (bot.team === "T") {
+        return callerRole === "PLANT_PUSH" ||
+            callerRole === "PROTECT_CARRIER" ||
+            callerRole === "PIVOT_ROTATE" ||
+            callerRole === "DROP_GRAB" ||
+            callerRole === "POST_PLAY_TIME" ||
+            callerRole.startsWith("DEFUSE_");
+    }
+    return callerRole !== "ANCHOR_HOLD" && callerRole !== "DROP_C4_GUARD";
 }
 function evaluateBotApocalypseCounterplay(bot, dt, now) {
     if (world.gameMode === "PRACTICE" || !bot || !bot.isBot || bot.isDead || matchState.roundPhase !== "COMBAT") return;
@@ -1120,7 +1129,7 @@ function evaluateBotApocalypseCounterplay(bot, dt, now) {
                 bot.areaControlState = null;
             }
             if (tactic === 'TUCK_HARD_COVER' && st.enemyAbility === 'HUNTER_INSTINCT') {
-                bot._apocHunterBaitReSwing = {
+                bot._apocHunterBaitReSwing = {tuckPos: st.coverPt,
                     x: st.threatX,
                     y: st.threatY,
                     tuckPos: st.coverPt,
