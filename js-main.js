@@ -47,7 +47,7 @@ import {
     assignSquadTacticalOrders,
     updateCTRetakeMacro
 } from './bot/bot-tactics.js';
-import { renderGame, renderLobbyBackdrop } from './display huv/game-render.js';
+import { renderGame, renderLobbyBackdrop, onCanvasContextRestored } from './display huv/game-render.js';
 import {
     updateHUD,
     initHUDListeners,
@@ -228,7 +228,14 @@ const radarCanvas = document.getElementById('radarCanvas');
 const radarCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
 if (canvas) {
     canvas.addEventListener('contextlost', (e) => e.preventDefault());
-    canvas.addEventListener('contextrestored', () => resizeCanvas());
+    canvas.addEventListener('contextrestored', () => {
+        onCanvasContextRestored();
+        resizeCanvas();
+    });
+}
+if (radarCanvas) {
+    radarCanvas.addEventListener('contextlost', (e) => e.preventDefault());
+    radarCanvas.addEventListener('contextrestored', () => resizeCanvas());
 }
 
 const LOGICAL_WIDTH = 1920;
@@ -870,8 +877,11 @@ function updateGame(dt) {
     if (world.decals.length > 40) world.decals.splice(0, world.decals.length - 40);
     if (world.soundRipples.length > 40) world.soundRipples.splice(0, world.soundRipples.length - 20);
 
+    if (!Number.isFinite(world.cameraShake)) world.cameraShake = 0;
     if (world.cameraShake > 0) world.cameraShake = Math.max(0, world.cameraShake - dt * 40);
 
+    if (!Number.isFinite(world.cameraRecoilX)) world.cameraRecoilX = 0;
+    if (!Number.isFinite(world.cameraRecoilY)) world.cameraRecoilY = 0;
     world.cameraRecoilX += (0 - world.cameraRecoilX) * Math.min(1.0, dt * 18);
     world.cameraRecoilY += (0 - world.cameraRecoilY) * Math.min(1.0, dt * 18);
 
