@@ -1942,18 +1942,20 @@ export function closeAchievementHallModal() {
 
 export function renderAchievementHall() {
     const activeStyles = {
-        ALL:    "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-amber-500 text-black cursor-pointer transition-all shadow",
-        EASY:   "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-emerald-500 text-black cursor-pointer transition-all shadow",
-        HARD:   "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-amber-400 text-black cursor-pointer transition-all shadow",
-        EXPERT: "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-red-500 text-white cursor-pointer transition-all shadow",
-        DOOM:   "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-fuchsia-500 text-white cursor-pointer transition-all shadow"
+        ALL:        "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-amber-500 text-black cursor-pointer transition-all shadow",
+        EASY:       "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-emerald-500 text-black cursor-pointer transition-all shadow",
+        HARD:       "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-amber-400 text-black cursor-pointer transition-all shadow",
+        EXPERT:     "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-red-500 text-white cursor-pointer transition-all shadow",
+        DOOM:       "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-fuchsia-500 text-white cursor-pointer transition-all shadow",
+        APOCALYPSE: "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-gradient-to-r from-rose-500 to-amber-500 text-white cursor-pointer transition-all shadow"
     };
     const idleStyles = {
-        ALL:    "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-white cursor-pointer transition-all",
-        EASY:   "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-emerald-300 cursor-pointer transition-all",
-        HARD:   "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-amber-300 cursor-pointer transition-all",
-        EXPERT: "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-red-300 cursor-pointer transition-all",
-        DOOM:   "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-fuchsia-300 cursor-pointer transition-all"
+        ALL:        "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-white cursor-pointer transition-all",
+        EASY:       "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-emerald-300 cursor-pointer transition-all",
+        HARD:       "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-amber-300 cursor-pointer transition-all",
+        EXPERT:     "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-red-300 cursor-pointer transition-all",
+        DOOM:       "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-fuchsia-300 cursor-pointer transition-all",
+        APOCALYPSE: "px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-rose-300 cursor-pointer transition-all"
     };
 
     document.querySelectorAll("#ach-difficulty-filter [data-ach-filter]").forEach(btn => {
@@ -1971,7 +1973,14 @@ export function renderAchievementHall() {
     const streakEl = document.getElementById("ach-win-streak");
     const curStreakEl = document.getElementById("ach-current-streak");
     if (streakEl) streakEl.innerText = `${r.bestWinStreak} ${r.bestWinStreak === 1 ? "MATCH" : "MATCHES"}`;
-    if (curStreakEl) curStreakEl.innerText = `Current Streak: ${r.currentWinStreak}`;
+    if (curStreakEl) {
+        if (achievementRecordsFilter === "APOCALYPSE") {
+            const apocSt = getApocalypseStatus();
+            curStreakEl.innerText = `Current Streak: ${r.currentWinStreak} • 天啟 LV.${apocSt.level}/${apocSt.maxLevel}`;
+        } else {
+            curStreakEl.innerText = `Current Streak: ${r.currentWinStreak}`;
+        }
+    }
 
     // 2. Shortest Winning Round Timer (e.g. 0m50s / 1m05s)
     const shortWinEl = document.getElementById("ach-shortest-win");
