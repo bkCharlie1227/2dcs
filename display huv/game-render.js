@@ -74,6 +74,44 @@ import {
 let lastSmokeTransitionTime = performance.now();
 let recentFriendlyOrdnance = [];
 
+const SAND_TILE_SRC = './sand-tile.jpeg'; // Update path/filename if saved elsewhere
+const SAND_TILE_SIZE = 256; // Adjust (e.g. 160 for smaller ripples, 320 for larger)
+let _sandTileImg = null;
+let _sandTileCanvas = null;
+let _sandPattern = null;
+let _sandPatternCtx = null;
+
+function getSandFloorPattern(ctx) {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return null;
+
+    if (!_sandTileImg) {
+        _sandTileImg = new Image();
+        _sandTileImg.onload = () => {
+            if (typeof document === 'undefined') return;
+            const c = document.createElement('canvas');
+            c.width = SAND_TILE_SIZE;
+            c.height = SAND_TILE_SIZE;
+            const cCtx = c.getContext('2d');
+            if (cCtx) {
+                cCtx.imageSmoothingEnabled = true;
+                cCtx.imageSmoothingQuality = 'high';
+                cCtx.drawImage(_sandTileImg, 0, 0, SAND_TILE_SIZE, SAND_TILE_SIZE);
+                _sandTileCanvas = c;
+                _sandPattern = null;
+                _sandPatternCtx = null;
+            }
+        };
+        _sandTileImg.src = SAND_TILE_SRC;
+    }
+
+    if (!_sandTileCanvas) return null;
+    if (!_sandPattern || _sandPatternCtx !== ctx) {
+        _sandPattern = ctx.createPattern(_sandTileCanvas, 'repeat');
+        _sandPatternCtx = ctx;
+    }
+    return _sandPattern;
+}
+
 
 if (typeof window !== 'undefined' && !window.__killBannerListenerBound) {
     window.__killBannerListenerBound = true;
@@ -791,7 +829,8 @@ function drawStaticMapDirect(g, vx, vy, vw, vh) {
     const bw = Math.min(MAP.width, vx + vw) - bx;
     const bh = Math.min(MAP.height, vy + vh) - by;
     if (bw > 0 && bh > 0) {
-        g.fillStyle = MAP.bgColor;
+        const sandPattern = getSandFloorPattern(g);
+        g.fillStyle = sandPattern || MAP.bgColor;
         g.fillRect(bx, by, bw, bh);
     }
 
@@ -1455,6 +1494,8 @@ export function onCanvasContextRestored() {
         _goldApexAuraCanvas.height = 0;
         _goldApexAuraCanvas = null;
     }
+    _sandPattern = null;
+    _sandPatternCtx = null;
     if (renderEffectsAndVision._pVisCache) {
         renderEffectsAndVision._pVisCache.clear();
     }
