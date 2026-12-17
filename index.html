@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CS 1.6 2D - DE_DUST2 Tactical Bomb Defusal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        @keyframes doomGoldShine {
+            0%, 100% { box-shadow: 0 0 6px rgba(250, 204, 21, 0.25), inset 0 0 6px rgba(254, 240, 138, 0.14); border-color: rgba(250, 204, 21, 0.65); }
+            50%      { box-shadow: 0 0 13px rgba(250, 204, 21, 0.55), inset 0 0 10px rgba(254, 240, 138, 0.28); border-color: rgba(254, 240, 138, 0.95); }
+        }
+        .doom-evolved-gold {
+            background: linear-gradient(135deg, rgba(113, 63, 18, 0.92), rgba(161, 98, 7, 0.88), rgba(66, 32, 6, 0.95));
+            color: #fef08a;
+            animation: doomGoldShine 2.6s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="bg-black text-amber-500 overflow-hidden select-none">
+
+    <div id="game-container" class="relative w-screen h-screen bg-black flex items-center justify-center overflow-hidden">
+        <!-- Main Game Canvas -->
+        <canvas id="gameCanvas" class="block"></canvas>
+
+        <!-- Directional Damage Overlay -->
+        <div id="damage-vignette" class="absolute inset-0 pointer-events-none border-0 transition-opacity duration-300 opacity-0 bg-red-600/10" style="box-shadow: inset 0 0 80px rgba(239,68,68,0.6);"></div>
+
+        <!-- Spectator Banner Overlay -->
+        <div id="spectator-bar" class="absolute top-16 left-1/2 transform -translate-x-1/2 cs-box-bg px-6 py-2 rounded-xl border border-amber-500/50 hidden flex flex-col items-center gap-1 z-20 pointer-events-none shadow-2xl">
+            <div class="flex items-center gap-2">
+                <span class="w-3 h-3 rounded-full bg-red-500 animate-ping"></span>
+                <span class="text-xs font-black text-red-400 tracking-wider">YOU ARE DEAD — SPECTATING</span>
+            </div>
+            <div id="spectator-target-name" class="text-lg font-black text-amber-300">PLAYER NAME</div>
+            <div class="text-[10px] text-gray-400">CLICK OR PRESS [SPACE] TO SWITCH TEAMMATE CAMERA</div>
+        </div>
+
+        <!-- HUD Overlay -->
+        <div id="hud-overlay" class="absolute inset-0 pointer-events-none flex flex-col justify-between p-4 hidden">
+            
+            <!-- Top HUD Bar -->
+            <div class="relative flex justify-between items-start w-full">
+                <!-- Top-Left Stack: Match Score Line -> Mini-map Radar -> Under-Radar Elements -->
+                <div class="flex flex-col items-start gap-1.5">
+                    <!-- Match Header & Round Timer (Moved on top of Radar) -->
+                    <div class="cs-box-bg px-2.5 py-1.5 rounded-lg border border-amber-500/40 flex items-center gap-2.5 shadow-xl">
+                        <!-- CT Alive Badge -->
+                        <div id="hud-ct-alive" class="px-1.5 py-0.5 bg-blue-900/50 border border-blue-400/60 rounded text-[10px] font-extrabold text-blue-300 whitespace-nowrap">
+                            5 ALIVE
+                        </div>
+
+                        <!-- CT Round Score -->
+                        <div class="text-center min-w-[24px]">
+                            <div class="text-[8px] text-blue-400 font-bold leading-none">CT</div>
+                            <div id="hud-ct-score" class="text-xl font-black cs-hud-blue leading-none">0</div>
+                        </div>
+
+                        <div class="h-6 w-px bg-amber-500/30"></div>
+
+                        <!-- Round Phase & Timer -->
+                        <div class="text-center px-0.5">
+                            <div id="hud-round-phase" class="text-[8px] text-amber-500/80 font-bold tracking-wider whitespace-nowrap">ROUND 1 / 30</div>
+                            <div id="hud-timer" class="text-xl font-black cs-hud-yellow leading-none tracking-tight whitespace-nowrap">01:55</div>
+                        </div>
+
+                        <div class="h-6 w-px bg-amber-500/30"></div>
+
+                        <!-- T Round Score -->
+                        <div class="text-center min-w-[24px]">
+                            <div class="text-[8px] text-red-400 font-bold leading-none">T</div>
+                            <div id="hud-t-score" class="text-xl font-black cs-hud-red leading-none">0</div>
+                        </div>
+
+                        <!-- T Alive Badge -->
+                        <div id="hud-t-alive" class="px-1.5 py-0.5 bg-red-900/50 border border-red-400/60 rounded text-[10px] font-extrabold text-red-300 whitespace-nowrap">
+                            5 ALIVE
+                        </div>
+                    </div>
+
+                    <!-- Mini-map Radar & Under-Radar Kill Banner -->
+                    <div class="relative">
+                        <div id="radar-wrapper" class="relative w-36 h-36 cs-box-bg rounded-lg overflow-hidden p-1 border border-amber-500/40 shadow-lg">
+                            <canvas id="radarCanvas" class="w-full h-full rounded"></canvas>
+                            <div class="absolute top-1 left-1.5 text-[9px] cs-hud-yellow font-bold">DE_DUST2 RADAR</div>
+                            <div id="radar-squad-badge" class="absolute bottom-1 right-1 px-1.5 py-0.5 bg-black/80 rounded border border-amber-500/50 text-[8px] font-bold cs-hud-yellow">
+                                TACTICAL RADAR
+                            </div>
+                        </div>
+                        <!-- 3-Win Streak Expertise Kill Banner (Always 5px under radar, moves automatically with radar) -->
+                        <div id="streak-kill-banner" style="top: calc(100% + 5px);"
+                            class="hidden absolute left-0 z-20 min-w-[144px] w-max max-w-[200px] px-2 py-1.5 rounded-lg border shadow-2xl pointer-events-none flex items-center gap-2 overflow-hidden">
+                            <img id="streak-kill-banner-badge" alt="Streak Badge"
+                                style="image-rendering: pixelated;"
+                                class="w-7 h-7 shrink-0 object-contain" />
+                            <div class="leading-tight pr-1">
+                                <div id="streak-kill-banner-title" class="text-xs font-black tracking-wider text-white">蔚藍星空</div>
+                                <div id="streak-kill-banner-sub" class="text-[9px] font-bold tracking-widest uppercase text-cyan-300">ELIMINATED</div>
+                            </div>
+                            <div id="streak-kill-banner-bar" class="absolute bottom-0 left-0 h-[2px] w-full"></div>
+                        </div>
+                    </div>
+
+                    <!-- Buy Zone Notice (Aligned to Radar Width) -->
+                    <div id="buy-notice" class="w-36 cs-box-bg px-2.5 py-0.5 rounded border border-amber-500/40 text-[11px] font-bold cs-hud-yellow animate-pulse hidden text-center">
+                        [B] BUY MENU
+                    </div>
+                </div>
+
+                <!-- Top-Center Status Stack (Anchored dead-center independent of Top-Left width) -->
+                <div class="absolute top-0 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none">
+                    <!-- C4 Status Indicator -->
+                    <div id="hud-c4-status" class="cs-box-bg px-3.5 py-1 rounded-full border border-red-500/60 hidden flex items-center gap-2 shadow-lg">
+                        <div class="w-3 h-3 rounded-full bg-red-600 animate-ping"></div>
+                        <span id="hud-c4-text" class="text-[11px] font-black text-red-400 tracking-wider">C4 PLANTED (35s)</span>
+                    </div>
+        
+                    <!-- Practice Mode Live Sandbox Toolbar -->
+                    <div id="practice-toolbar" class="mt-1.5 cs-box-bg px-2.5 py-1.5 rounded-xl border border-amber-400/60 hidden flex flex-wrap items-center justify-center gap-1.5 shadow-xl pointer-events-auto cursor-default">
+                        <button id="btn-practice-player-immune" class="px-2.5 py-1 rounded-lg bg-black/70 border border-amber-500/40 text-[10px] font-black text-gray-300 hover:border-amber-300 transition-all cursor-pointer">
+                            ✨ SELF IMMUNE: OFF
+                        </button>
+                        <button id="btn-practice-bots-immune" class="px-2.5 py-1 rounded-lg bg-black/70 border border-amber-500/40 text-[10px] font-black text-gray-300 hover:border-amber-300 transition-all cursor-pointer">
+                            ✨ BOTS IMMUNE: OFF
+                        </button>
+                        <button id="btn-practice-bots-freeze" class="px-2.5 py-1 rounded-lg bg-black/70 border border-cyan-500/40 text-[10px] font-black text-gray-300 hover:border-cyan-300 transition-all cursor-pointer">
+                            ❄️ FREEZE BOTS: OFF
+                        </button>
+                        <button id="btn-practice-dps-toggle" class="px-2.5 py-1 rounded-lg bg-black/70 border border-emerald-500/40 text-[10px] font-black text-gray-300 hover:border-emerald-300 transition-all cursor-pointer">
+                            📊 DPS / DMG: OFF
+                        </button>
+                        <button id="btn-practice-switch-team" class="px-2.5 py-1 rounded-lg bg-indigo-950/80 border border-indigo-400/60 text-[10px] font-black text-indigo-200 hover:bg-indigo-900 transition-all cursor-pointer">
+                            🔄 SWITCH TEAM
+                        </button>
+                        <button id="btn-practice-streak-theme" class="px-2.5 py-1 rounded-lg bg-slate-950/85 border border-cyan-400/60 text-[10px] font-black text-cyan-200 hover:border-cyan-300 transition-all cursor-pointer">
+                            ✨ FX: OFF
+                        </button>
+                        <button id="btn-practice-expert-tier" class="px-2.5 py-1 rounded-lg bg-slate-950/85 border border-teal-400/60 text-[10px] font-black text-teal-200 hover:border-teal-300 transition-all cursor-pointer">
+                            👻 SOUL: LV.1
+                        </button>
+                    </div>
+
+                    <!-- Action Progress Bar (Planting / Defusing) -->
+                    <div id="action-progress-container" class="mt-2 w-64 cs-box-bg p-2 rounded-lg border border-cyan-500/60 hidden shadow-xl">
+                        <div id="action-progress-label" class="text-center text-[11px] font-bold cs-hud-cyan mb-1 tracking-wider">DEFUSING C4 BOMB...</div>
+                        <div class="w-full bg-black/80 h-3 rounded-full overflow-hidden border border-cyan-500/40 p-0.5">
+                            <div id="action-progress-bar" class="bg-cyan-400 h-full w-0 transition-all duration-75 rounded-full shadow-[0_0_10px_#22d3ee]"></div>
+                        </div>
+                    </div>
+
+                    <!-- Announcer Banner -->
+                    <div id="announcer-banner" class="mt-2 text-center transform transition-all duration-300 opacity-0 scale-90 pointer-events-none">
+                        <div id="banner-text" class="text-2xl md:text-3xl font-extrabold tracking-widest cs-hud-green drop-shadow-lg">
+                            BOMB HAS BEEN PLANTED
+                        </div>
+                        <div id="banner-subtext" class="text-[11px] tracking-wider text-amber-300 mt-0.5">
+                            DEFUSE THE BOMB BEFORE EXPLOSION!
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Killfeed -->
+                <div id="killfeed" class="flex flex-col items-end gap-1 w-36 overflow-visible"></div>
+            </div>
+
+            <!-- Bottom HUD Bar -->
+            <div class="flex justify-between items-end w-full">
+                <!-- Bottom-Left Stack: 天啟 Ability HUD matched 1:1 with Health & Armor width -->
+                <div class="flex flex-col items-stretch gap-1.5 min-w-[236px]">
+                    <!-- 天啟 Ability Status Badge -->
+                    <div id="hud-apocalypse-ability" class="hidden cs-box-bg w-full px-3.5 py-2 rounded-xl border border-rose-500/50 shadow-lg flex flex-col gap-1.5">
+                        <!-- Top Row: Active Ability Name + READY Status Badge -->
+                        <div class="flex items-center justify-between gap-2 w-full">
+                            <div id="hud-apocalypse-ability-name" class="text-sm font-black text-amber-300 leading-none truncate">第六感</div>
+                            <span id="hud-apocalypse-ability-state" class="px-2 py-0.5 rounded bg-emerald-950/90 border border-emerald-400 text-[10px] font-black text-emerald-300 whitespace-nowrap">
+                                READY
+                            </span>
+                        </div>
+                        <!-- Ability Slots -->
+                        <div id="hud-apocalypse-ability-slots" class="flex flex-wrap items-center gap-1"></div>
+                        <!-- Controls Hint -->
+                        <div class="text-[9px] text-rose-300/90 font-black tracking-wider leading-none">[SPACE] 發動 • [F] 切換</div>
+                    </div>
+
+                    <!-- Health & Armor -->
+                    <div class="cs-box-bg w-full px-4 py-2 rounded-xl border border-amber-500/40 flex items-center gap-3">
+                        <div class="flex-1 flex items-center justify-center gap-2">
+                            <svg class="w-6 h-6 shrink-0 text-green-400" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M19 10.5h-5.5V5c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v5.5H5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5h5.5V19c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-5.5H19c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5z"/>
+                            </svg>
+                            <span id="hud-health" class="text-3xl font-black cs-hud-green">100</span>
+                        </div>
+                        <div class="h-6 w-px bg-amber-500/30"></div>
+                        <div class="flex-1 flex items-center justify-center gap-2">
+                            <svg class="w-6 h-6 shrink-0 text-blue-400" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>
+                            </svg>
+                            <span id="hud-armor" class="text-3xl font-black cs-hud-blue">100</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Weapon & Ammo Bar -->
+                <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+                    <!-- Weapon Inventory Slots -->
+                    <div id="weapon-slots-bar" class="flex items-center gap-1.5 justify-end">
+                        <div id="slot-1" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer hidden">
+                            <span class="text-amber-400 font-black mr-1">[1]</span><span id="slot-1-name" class="text-gray-200">PRIMARY</span>
+                        </div>
+                        <div id="slot-2" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer">
+                            <span class="text-amber-400 font-black mr-1">[2]</span><span id="slot-2-name" class="text-gray-200">PISTOL</span>
+                        </div>
+                        <div id="slot-3" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer">
+                            <span class="text-amber-400 font-black mr-1">[3]</span><span id="slot-3-name" class="text-gray-200">KNIFE</span>
+                        </div>
+                        <div id="slot-4-he" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer hidden">
+                            <span class="text-amber-400 font-black mr-1">[4]</span><span id="slot-4-he-name" class="text-red-400">HE GRENADE</span>
+                        </div>
+                        <div id="slot-5-smoke" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer hidden">
+                            <span class="text-amber-400 font-black mr-1">[5]</span><span id="slot-5-smoke-name" class="text-gray-300">SMOKE GRENADE</span>
+                        </div>
+                        <div id="slot-6-c4" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer hidden">
+                            <span class="text-amber-400 font-black mr-1">[6]</span><span id="slot-6-name" class="text-red-400">C4 BOMB</span>
+                        </div>
+                        <div id="slot-7-flash" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer hidden">
+                            <span class="text-amber-400 font-black mr-1">[7]</span><span id="slot-7-name" class="text-yellow-300">FLASH</span>
+                        </div>
+                        <div id="slot-8-molotov" class="cs-box-bg px-2.5 py-1 rounded-lg border border-amber-500/30 text-[10px] font-bold transition-all cursor-pointer hidden">
+                            <span class="text-amber-400 font-black mr-1">[8]</span><span id="slot-8-name" class="text-orange-400">MOLOTOV</span>
+                        </div>
+                    </div>
+
+                    <!-- Equipped Weapon Card & Cash Balance / Ammo -->
+                    <div class="flex items-center gap-2.5">
+                        <!-- Equipped Skin HUD Art Card (Left of Equipped Weapon) -->
+                        <div id="hud-weapon-skin-box" class="cs-box-bg p-1 rounded-xl border border-amber-500/50 hidden items-center justify-center shadow-lg overflow-hidden bg-slate-950/90">
+                            <img id="hud-weapon-skin-img"
+                                alt="Equipped Weapon Skin"
+                                style="image-rendering: pixelated;"
+                                class="w-[104px] h-[58px] rounded-lg object-cover" />
+                        </div>
+
+                        <div class="cs-box-bg px-4 py-2 rounded-xl border border-amber-500/40 flex items-center gap-3 text-center min-w-[160px]">
+                            <div>
+                                <div class="text-[9px] text-amber-500/70 tracking-wider font-bold">EQUIPPED WEAPON</div>
+                                <div id="hud-weapon-name" class="text-lg font-black tracking-wide cs-hud-yellow">USP-S</div>
+                            </div>
+                            <div class="flex items-center gap-1">
+                                <div id="badge-kit" class="hidden px-1.5 py-0.5 bg-cyan-950/80 border border-cyan-400 rounded text-[9px] font-black text-cyan-300 shadow-[0_0_8px_#22d3ee]">
+                                    ✂ KIT
+                                </div>
+                                <div id="badge-he" class="hidden px-1 py-0.5 bg-red-900/60 border border-red-400/80 rounded text-[9px] font-bold text-red-300">
+                                    HE
+                                </div>
+                                <div id="badge-smoke" class="hidden px-1 py-0.5 bg-gray-700/60 border border-gray-400/80 rounded text-[9px] font-bold text-gray-200">
+                                    SMK
+                                </div>
+                                <div id="badge-flash" class="hidden px-1 py-0.5 bg-yellow-900/60 border border-yellow-400/80 rounded text-[9px] font-bold text-yellow-300">
+                                    FLS
+                                </div>
+                                <div id="badge-molotov" class="hidden px-1 py-0.5 bg-orange-900/60 border border-orange-400/80 rounded text-[9px] font-bold text-orange-300">
+                                    MOL
+                                </div>
+                                <div id="badge-c4" class="hidden px-1.5 py-0.5 bg-red-900/60 border border-red-400/80 rounded text-[9px] font-bold text-red-300 animate-pulse">
+                                    C4
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Cash Balance & Ammo Counter Cluster -->
+                        <div class="cs-box-bg px-4 py-2 rounded-xl border border-amber-500/40 flex items-center gap-4">
+                            <div class="text-right">
+                                <div class="text-[9px] text-amber-500/70 font-bold">CASH</div>
+                                <div id="hud-money" class="text-2xl font-black text-green-400">$800</div>
+                            </div>
+                            <div class="h-7 w-px bg-amber-500/30"></div>
+                            <div id="hud-ammo-container" class="text-right min-w-[70px]">
+                                <span id="hud-ammo" class="text-3xl font-black cs-hud-yellow">12</span>
+                                <span id="hud-reserve-slash" class="text-lg text-amber-500/50 mx-0.5">/</span>
+                                <span id="hud-reserve" class="text-lg text-amber-400/80 font-bold">36</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Buy Menu Modal -->
+        <div id="buy-menu" class="absolute inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 hidden z-30 pointer-events-auto">
+            <div class="w-full max-w-md cs-box-bg rounded-xl border border-amber-500/60 p-4 shadow-2xl">
+                <div class="flex justify-between items-center border-b border-amber-500/30 pb-2 mb-3">
+                    <div>
+                        <h2 class="text-lg font-black tracking-wider text-amber-400">EQUIPMENT SHOP</h2>
+                        <p class="text-[10px] text-amber-500/70">SELECT LOADOUT FOR THIS ROUND</p>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-[10px] text-gray-400">FUNDS</div>
+                        <div id="buy-menu-money" class="text-xl font-black text-green-400">$800</div>
+                    </div>
+                </div>
+
+                <div class="flex gap-2 mb-3">
+                    <button id="btn-preset-full" class="flex-1 py-1.5 bg-amber-500/20 hover:bg-amber-500/40 border border-amber-500/50 rounded font-bold text-[11px] text-amber-300 transition-all cursor-pointer">
+                        ⚡ FULL BUY
+                    </button>
+                    <button id="btn-preset-eco" class="flex-1 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/40 border border-emerald-500/50 rounded font-bold text-[11px] text-emerald-300 transition-all cursor-pointer">
+                        💵 ECO (DEAGLE)
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 text-xs mb-3" id="buy-options-list"></div>
+
+                <div class="flex justify-between items-center border-t border-amber-500/30 pt-2.5 text-[10px] text-gray-400">
+                    <span>PRESS <kbd class="px-1 py-0.5 bg-amber-500/20 text-amber-400 rounded">B</kbd> OR <kbd class="px-1 py-0.5 bg-amber-500/20 text-amber-400 rounded">ESC</kbd> TO CLOSE</span>
+                    <button id="btn-close-buy" class="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs rounded transition-all cursor-pointer">
+                        CLOSE
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- In-Game Pause / Escape Mini-Menu -->
+        <div id="pause-menu" class="absolute inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 hidden z-30 pointer-events-auto">
+            <div class="w-full max-w-sm cs-box-bg rounded-2xl border-2 border-amber-500/60 p-6 shadow-2xl text-center">
+                <div class="text-amber-500 text-[10px] font-bold tracking-widest mb-1">TACTICAL OPERATIONS</div>
+                <h2 class="text-2xl font-black text-amber-400 tracking-wider mb-1">GAME PAUSED</h2>
+                <p class="text-xs text-amber-200/70 mb-4">CURRENT MATCH IS TEMPORARILY SUSPENDED</p>
+
+                <!-- Audio Volume Controls -->
+                <div class="bg-black/60 rounded-xl border border-amber-500/30 p-3.5 mb-4 text-left space-y-2.5">
+                    <div class="flex items-center justify-between border-b border-amber-500/20 pb-1.5">
+                        <span class="text-[10px] font-black tracking-widest text-amber-400 uppercase">🔊 AUDIO SETTINGS</span>
+                        <button id="btn-pause-mute" type="button"
+                            class="px-2 py-0.5 rounded border border-amber-500/40 bg-black/70 hover:border-amber-300 text-[10px] font-black text-amber-300 transition-all cursor-pointer">
+                            🔊 MUTE ALL
+                        </button>
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[11px] font-bold mb-1">
+                            <label for="pause-vol-master" class="text-amber-200/90">MASTER</label>
+                            <span id="pause-vol-master-val" class="font-mono text-amber-300">100%</span>
+                        </div>
+                        <input id="pause-vol-master" type="range" min="0" max="100" value="100"
+                            class="w-full accent-amber-400 cursor-pointer" />
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[11px] font-bold mb-1">
+                            <label for="pause-vol-sfx" class="text-amber-200/90">GUNS & SFX</label>
+                            <span id="pause-vol-sfx-val" class="font-mono text-cyan-300">100%</span>
+                        </div>
+                        <input id="pause-vol-sfx" type="range" min="0" max="100" value="100"
+                            class="w-full accent-cyan-400 cursor-pointer" />
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[11px] font-bold mb-1">
+                            <label for="pause-vol-radio" class="text-amber-200/90">RADIO & VOICE</label>
+                            <span id="pause-vol-radio-val" class="font-mono text-emerald-300">100%</span>
+                        </div>
+                        <input id="pause-vol-radio" type="range" min="0" max="100" value="100"
+                            class="w-full accent-emerald-400 cursor-pointer" />
+                    </div>
+                </div>
+
+                <div class="flex flex-col gap-3">
+                    <button id="btn-pause-resume" class="w-full py-3 bg-amber-500 hover:bg-amber-400 text-black font-black text-sm rounded-xl tracking-wider transition-all transform hover:scale-[1.02] shadow-lg cursor-pointer">
+                        ▶ RESUME GAME
+                    </button>
+                    <button id="btn-pause-restart" class="w-full py-2.5 bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/50 text-emerald-300 font-bold text-xs rounded-xl tracking-wider transition-all cursor-pointer">
+                        🔄 RESTART MATCH
+                    </button>
+                    <button id="btn-pause-main-menu" class="w-full py-2.5 bg-red-950/60 hover:bg-red-900/80 border border-red-500/50 text-red-300 font-bold text-xs rounded-xl tracking-wider transition-all cursor-pointer">
+                        ⮌ RETURN TO MAIN MENU
+                    </button>
+                </div>
+
+                <div class="mt-4 pt-3 border-t border-amber-500/20 text-[10px] text-gray-400">
+                    PRESS <kbd class="px-1.5 py-0.5 bg-amber-500/20 text-amber-400 rounded font-bold">ESC</kbd> TO RESUME
+                </div>
+            </div>
+        </div>
+
+        <!-- Scoreboard Modal -->
+        <div id="scoreboard" class="absolute inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden z-20 pointer-events-none">
+            <div class="w-full max-w-4xl cs-box-bg rounded-xl border-2 border-amber-500/60 p-6 shadow-2xl">
+                <div class="flex justify-between items-center border-b border-amber-500/30 pb-3 mb-4">
+                    <div>
+                        <h2 class="text-2xl font-black tracking-widest text-amber-400">COUNTER-STRIKE 1.6 SCOREBOARD</h2>
+                        <p class="text-xs text-amber-500/70">MAP: DE_DUST2 | ADVANCED CONCENTRIC HITBOX & TACTICAL BOT ENGINE</p>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-sm text-amber-400 font-bold">MATCH SCOREBOARD</span>
+                        <p class="text-xs text-gray-400">HOLD [TAB] TO VIEW</p>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                        <thead>
+                            <tr class="text-amber-500/70 border-b border-amber-500/20">
+                                <th class="pb-2">TEAM / PLAYER</th>
+                                <th class="pb-2">ROLE</th>
+                                <th class="pb-2">STATUS</th>
+                                <th class="pb-2">EQUIPPED</th>
+                                <th class="pb-2 text-center">KILLS</th>
+                                <th class="pb-2 text-center">DEATHS</th>
+                                <th class="pb-2 text-right">MONEY</th>
+                            </tr>
+                        </thead>
+                        <tbody id="scoreboard-body" class="divide-y divide-amber-500/10"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Start Screen (Widescreen PC Lobby) -->
+        <div id="start-screen" class="absolute inset-0 bg-slate-950/65 backdrop-blur-[2px] flex flex-col z-40 overflow-hidden">
+
+            <!-- TOP NAVIGATION BAR -->
+            <header class="h-14 shrink-0 px-6 bg-black/70 border-b border-amber-500/35 flex items-center justify-between gap-4">
+                <!-- Brand & Title -->
+                <div class="flex items-center gap-3">
+                    <div class="w-2.5 h-7 rounded-sm bg-amber-400"></div>
+                    <div class="leading-tight">
+                        <div class="text-lg font-black text-amber-400 tracking-widest">懷舊2D版CS</div>
+                        <div class="text-[9px] text-amber-200/65 font-bold tracking-wider">Gemini hydrogen Vibe-coding實驗作</div>
+                    </div>
+                </div>
+
+                <!-- Top Navigation Tabs -->
+                <nav class="flex items-center gap-2">
+                                <button id="btn-open-arsenal" type="button"
+                        class="px-4 py-1.5 rounded-lg bg-black/50 hover:bg-amber-500/15 border border-amber-500/35 hover:border-amber-400 text-amber-200 text-xs font-black tracking-widest uppercase transition-all cursor-pointer">
+                        ⚔️ 武器庫
+                    </button>
+                    <button id="btn-open-achievements" type="button"
+                        class="px-4 py-1.5 rounded-lg bg-black/50 hover:bg-cyan-500/15 border border-cyan-500/35 hover:border-cyan-400 text-cyan-200 text-xs font-black tracking-widest uppercase transition-all cursor-pointer">
+                        🏆 遊戲成就
+                    </button>
+                </nav>
+
+                <!-- Right Header Cluster: Lobby Music Toggle + Live Player Tag Badge -->
+                <div class="flex items-center gap-2">
+                    <button id="btn-toggle-lobby-music" type="button"
+                        class="flex items-center gap-1.5 bg-black/65 hover:bg-amber-500/15 px-3 py-1.5 rounded-lg border border-amber-500/40 hover:border-amber-400 text-[10px] font-black tracking-wider text-amber-300 transition-all cursor-pointer">
+                        <span id="lobby-music-icon">🔊</span>
+                        <span id="lobby-music-label">LOBBY MUSIC: ON</span>
+                    </button>
+
+                    <!-- Live Player Tag Badge -->
+                    <div class="flex items-center gap-2 bg-black/65 px-3.5 py-1.5 rounded-lg border border-amber-500/35">
+                        <span class="text-[9px] text-gray-400 font-bold tracking-wider">ID</span>
+                        <span id="start-profile-preview" class="text-xs font-black text-amber-300">Alex ⭐</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- MAIN 3-COLUMN WIDESCREEN LOBBY BODY -->
+            <main class="flex-1 min-h-0 grid grid-cols-12 gap-4 p-4">
+
+                <!-- LEFT RAIL: OPERATIVE PROFILE, STREAK FX & CONTROLS MEMO -->
+                <aside class="col-span-3 min-h-0 flex flex-col justify-between gap-3 overflow-y-auto">
+                    <div class="flex flex-col gap-3">
+                        <!-- Operative Identity -->
+                        <div class="bg-black/60 backdrop-blur-sm rounded-xl p-3.5 border border-amber-500/30">
+                            <div class="text-[10px] text-amber-400 font-black tracking-widest uppercase border-b border-amber-500/20 pb-1.5 mb-3">
+                                OPERATIVE PROFILE
+                            </div>
+                            <div class="space-y-2.5">
+                                <div>
+                                    <label for="player-name-input" class="block text-[9px] text-amber-300/80 font-bold mb-1 tracking-wider">角色名稱</label>
+                                    <input type="text" id="player-name-input" value="Alex" maxlength="14" placeholder="Enter name..."
+                                        class="w-full bg-black/75 border border-amber-500/45 rounded-lg px-3 py-1.5 text-amber-200 font-bold text-xs focus:outline-none focus:border-amber-400">
+                                </div>
+                                <div>
+                                    <label for="start-title-select" class="block text-[9px] text-amber-300/80 font-bold mb-1 tracking-wider">稱號</label>
+                                    <select id="start-title-select"
+                                        class="w-full bg-black/75 border border-amber-500/45 rounded-lg px-3 py-1.5 text-amber-200 font-bold text-xs focus:outline-none focus:border-amber-400 cursor-pointer">
+                                        <option value="">None</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 3-Win Streak Tracer & Kill FX -->
+                        <div class="bg-black/60 backdrop-blur-sm rounded-xl p-3.5 border border-cyan-500/30">
+                            <div class="flex items-center justify-between mb-1.5">
+                                <span class="text-[10px] text-cyan-300 font-black tracking-wider uppercase">設置擊殺特效</span>
+                            </div>
+                            <div id="streak-theme-status" class="text-[9px] text-gray-400 font-bold mb-2 truncate">標準</div>
+                            <div id="streak-theme-selector" class="grid grid-cols-2 gap-1.5">
+                                <button data-streak-theme="" class="py-1.5 px-1.5 rounded-lg border-2 border-amber-400 bg-amber-500/20 text-amber-200 font-black text-[11px] cursor-pointer transition-all">
+                                    OFF <span class="block text-[8px] font-bold text-gray-300">預設</span>
+                                </button>
+                                <button data-streak-theme="EASY" class="py-1.5 px-1.5 rounded-lg border border-sky-500/30 bg-black/70 text-gray-300 font-black text-[11px] hover:border-sky-400 cursor-pointer transition-all">
+                                    蔚藍星空 <span data-theme-sub="EASY" class="block text-[8px] font-bold text-sky-400">🔒 連勝解鎖</span>
+                                </button>
+                                <button data-streak-theme="HARD" class="py-1.5 px-1.5 rounded-lg border border-slate-400/35 bg-black/70 text-gray-300 font-black text-[11px] hover:border-slate-200 cursor-pointer transition-all">
+                                    鎮暴獵手 <span data-theme-sub="HARD" class="block text-[8px] font-bold text-slate-300">🔒 連勝解鎖</span>
+                                </button>
+                                <button data-streak-theme="EXPERT" class="py-1.5 px-1.5 rounded-lg border border-teal-500/30 bg-black/70 text-gray-300 font-black text-[11px] hover:border-teal-300 cursor-pointer transition-all">
+                                    靈魂收割 <span data-theme-sub="EXPERT" class="block text-[8px] font-bold text-teal-300">🔒 連勝解鎖</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Controls / Memo anchored bottom-left -->
+                    <div class="bg-black/55 backdrop-blur-sm rounded-xl p-3 border border-amber-500/20 text-left text-[11px] space-y-1 text-amber-200/85">
+                        <div class="text-[10px] text-amber-400 font-black tracking-wider border-b border-amber-500/25 pb-1 mb-1">備忘錄</div>
+                        <p>• <span class="text-green-400 font-bold">行動:</span> B購買武器; WASD 移動; Shift 靜步; E 設置/拆除C4; Space 發動 / F 切換天啟異能</p>
+                        <p>• <span class="text-cyan-400 font-bold">武器:</span> AWP 3段鏡; 拋擲物左鍵近/右鍵遠</p>
+                        <p>• <span class="text-amber-400 font-bold">交流:</span> 小心被秒! Threads @bk_charlie1227</p>
+                    </div>
+                </aside>
+
+                <!-- CENTER STAGE: MODE STRIP, OPEN TRANSLUCENT VIEWPORT & MAP POOL -->
+                <section class="col-span-6 min-h-0 flex flex-col justify-between gap-3">
+                    <!-- Mode Selector Strip -->
+                    <div class="bg-black/55 backdrop-blur-sm rounded-xl p-2.5 border border-amber-500/30">
+                        <div class="flex items-center justify-between mb-2 px-1">
+                            <span class="text-[10px] text-amber-400 font-black tracking-widest uppercase">GAME MODE</span>
+                            <span id="lobby-mode-summary" class="text-[10px] text-gray-300 font-mono">5v5 BOMB DEFUSAL • FIRST TO 16</span>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button id="btn-mode-match" type="button" data-lobby-mode="MATCH"
+                                class="py-2 px-3 rounded-lg border-2 border-amber-400 bg-amber-500/20 text-amber-200 text-left transition-all cursor-pointer">
+                                <div class="text-xs font-black tracking-wider">💣 5v5 經典爆破</div>
+                                <div class="text-[9px] text-amber-100/75 font-bold">競技模式</div>
+                            </button>
+                            <button id="btn-mode-practice" type="button" data-lobby-mode="PRACTICE"
+                                class="py-2 px-3 rounded-lg border border-emerald-500/35 bg-black/60 hover:border-emerald-400 text-gray-300 text-left transition-all cursor-pointer">
+                                <div class="text-xs font-black tracking-wider">🎯 練習模式</div>
+                                <div class="text-[9px] text-emerald-300/75 font-bold">無限復活 • 無敵 • 全特效解鎖</div>
+                            </button>
+                            <button type="button" disabled
+                                class="py-2 px-3 rounded-lg border border-dashed border-gray-700 bg-black/30 text-gray-500 text-left cursor-not-allowed">
+                                <div class="text-xs font-black tracking-wider">+ FUTURE MODE</div>
+                                <div class="text-[9px] font-bold">Coming Soon</div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Open Translucent Center Stage (Map / Operative Showcase Placeholder) -->
+                    <div class="flex-1 min-h-0 rounded-2xl border border-amber-500/25 bg-black/20 flex flex-col items-center justify-center p-6 relative overflow-hidden">
+                        <div class="absolute top-3 left-3 px-2.5 py-1 rounded bg-black/65 border border-amber-500/35 text-[10px] font-mono font-bold text-amber-300">
+                            ACTIVE MAP: DE_DUST2
+                        </div>
+                        <div id="lobby-stage-team-badge" class="absolute top-3 right-3 px-2.5 py-1 rounded bg-blue-950/75 border border-blue-400/60 text-[10px] font-mono font-bold text-blue-200">
+                            SIDE: COUNTER-TERRORIST
+                        </div>
+                        <div class="text-center pointer-events-none">
+                            <div class="text-3xl md:text-4xl font-black tracking-[0.2em] text-amber-400/90 drop-shadow-md">DE_DUST2</div>
+                            <div id="lobby-stage-subtitle" class="text-xs text-gray-300/85 tracking-widest uppercase mt-1.5">
+                                TACTICAL BOMB DEFUSAL • 5v5
+                            </div>
+                            <div class="mt-4 inline-block px-3 py-1 rounded-full border border-dashed border-amber-500/30 bg-black/40 text-[10px] text-gray-400 font-mono">
+                                CENTER STAGE — RESERVED FOR MAP / OPERATIVE VISUALS
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Map Selector Grid (Ready for Future Maps) -->
+                    <div class="bg-black/55 backdrop-blur-sm rounded-xl p-2.5 border border-amber-500/30">
+                        <div class="flex items-center justify-between mb-2 px-1">
+                            <span class="text-[10px] text-amber-400 font-black tracking-widest uppercase">地圖選擇</span>
+                            <span class="text-[9px] text-gray-400 font-mono">1 / 4 MAPS AVAILABLE</span>
+                        </div>
+                        <div class="grid grid-cols-4 gap-2">
+                            <button id="btn-map-dust2" type="button" data-lobby-map="DE_DUST2"
+                                class="p-2.5 rounded-lg border-2 border-amber-400 bg-amber-500/20 text-left cursor-pointer transition-all">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-black text-amber-200">DE_DUST2</span>
+                                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                                </div>
+                                <div class="text-[9px] text-amber-100/70 font-bold mt-0.5">Active Duty</div>
+                            </button>
+                            <button type="button" disabled
+                                class="p-2.5 rounded-lg border border-dashed border-gray-700 bg-black/30 text-left text-gray-500 cursor-not-allowed">
+                                <div class="text-xs font-black">MAP SLOT 2</div>
+                                <div class="text-[9px] font-bold mt-0.5">Locked</div>
+                            </button>
+                            <button type="button" disabled
+                                class="p-2.5 rounded-lg border border-dashed border-gray-700 bg-black/30 text-left text-gray-500 cursor-not-allowed">
+                                <div class="text-xs font-black">MAP SLOT 3</div>
+                                <div class="text-[9px] font-bold mt-0.5">Locked</div>
+                            </button>
+                            <button type="button" disabled
+                                class="p-2.5 rounded-lg border border-dashed border-gray-700 bg-black/30 text-left text-gray-500 cursor-not-allowed">
+                                <div class="text-xs font-black">MAP SLOT 4</div>
+                                <div class="text-[9px] font-bold mt-0.5">Locked</div>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- RIGHT RAIL: AI DIFFICULTY & BOTTOM-RIGHT TEAM + START DOCK -->
+                <aside class="col-span-3 min-h-0 flex flex-col justify-between gap-3">
+                    <!-- Top-Right: Bot Difficulty & DOOM Evolution Telemetry -->
+                    <div class="bg-black/60 backdrop-blur-sm rounded-xl p-3.5 border border-amber-500/30 overflow-y-auto">
+                        <div class="text-[10px] text-amber-400 font-black tracking-widest uppercase border-b border-amber-500/20 pb-1.5 mb-2.5">
+                            難度選擇
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button id="btn-diff-easy" data-diff="EASY" class="py-2 px-2 rounded-lg border border-amber-500/30 bg-black/70 text-gray-300 font-black text-xs hover:border-emerald-400 transition-all cursor-pointer">
+                                入門 <span class="block text-[9px] font-bold text-emerald-400">0.5x EXP</span>
+                            </button>
+                            <button id="btn-diff-hard" data-diff="HARD" class="py-2 px-2 rounded-lg border border-amber-500/30 bg-black/70 text-gray-300 font-black text-xs hover:border-amber-400 transition-all cursor-pointer">
+                                進階 <span class="block text-[9px] font-bold text-amber-400">0.8x EXP</span>
+                            </button>
+                            <button id="btn-diff-expert" data-diff="EXPERT" class="py-2 px-2 rounded-lg border-2 border-red-400 bg-red-950/70 text-white font-black text-xs shadow-md transition-all cursor-pointer">
+                                專家 <span class="block text-[9px] font-bold text-red-300">1.0x EXP</span>
+                            </button>
+                            <button id="btn-diff-doom" data-diff="DOOM" class="py-2 px-2 rounded-lg border border-fuchsia-500/40 bg-black/70 text-gray-300 font-black text-xs hover:border-fuchsia-400 transition-all cursor-pointer">
+                                🧬 覺醒 <span class="block text-[9px] font-bold text-fuchsia-300">進化 AI</span>
+                            </button>
+                            <button id="btn-diff-apocalypse" data-diff="APOCALYPSE" class="col-span-2 py-2 px-2 rounded-lg border border-rose-500/40 bg-black/70 text-gray-400 font-black text-xs transition-all cursor-not-allowed">
+                                🔒 天啟 <span id="apocalypse-lock-sub" class="block text-[9px] font-bold text-rose-300/80">蛻變難度 連勝 0/5 解鎖</span>
+                            </button>
+                        </div>
+                        <!-- EASY Briefing Box -->
+                        <div id="easy-mode-notice" class="hidden mt-2.5 p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-500/50 text-left">
+                            <div class="text-[10px] leading-snug text-emerald-100/90">
+                                <span class="font-black text-emerald-300 tracking-wider">🟢 入門 — 戰術熱身：</span>
+                                <div class="mt-0.5">電腦反應較慢、槍法較為鬆散，適合用來熟悉地圖點位、控槍壓槍與 C4 節奏。不過當敵人集體推進時仍要保持警覺——暴露在空曠處依然可能被集火補槍。</div>
+                            </div>
+                        </div>
+
+                        <!-- HARD Briefing Box -->
+                        <div id="hard-mode-notice" class="hidden mt-2.5 p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/50 text-left">
+                            <div class="text-[10px] leading-snug text-amber-100/90">
+                                <span class="font-black text-amber-300 tracking-wider">🟠 進階 — 團隊協同：</span>
+                                <div class="mt-0.5">電腦槍法更加銳利、會主動運用投擲道具，並在兩個炸彈點間進行嚴謹的轉點與協防。若在沒有閃光彈或煙霧彈掩護下貿然前壓，請小心敵方的交叉火力與快速補槍。</div>
+                            </div>
+                        </div>
+
+                        <!-- EXPERT Briefing Box -->
+                        <div id="expert-mode-notice" class="mt-2.5 p-2.5 rounded-lg bg-red-950/60 border border-red-500/50 text-left">
+                            <div class="text-[10px] leading-snug text-red-100/90">
+                                <span class="font-black text-red-300 tracking-wider">🔴 專家 — 致命精準：</span>
+                                <div class="mt-0.5">電腦具備閃電般的反應速度、轉角提前槍、掃射轉移，以及近距離遇襲時的瞬間回頭反打。切勿乾拉挑戰 AWP，也別在同一角度重複對槍——哪怕猶豫一瞬間都會遭到瞬秒。</div>
+                            </div>
+                        </div>
+
+                        <!-- DOOM Briefing Box -->
+                        <div id="doom-evolution-notice" class="hidden mt-2 p-2 rounded-lg bg-fuchsia-950/60 border border-fuchsia-500/50 text-left">
+                            <div class="text-[10px] leading-snug text-fuchsia-200">
+                                <span class="font-black text-fuchsia-300 tracking-wider">🧬 覺醒 — 適應性突變：</span>
+                                <div class="mt-0.5 italic text-fuchsia-300">生死輪迴不止，我們將生，你將滅亡……</div>
+                                <div class="mt-1">電腦會跨場次不斷進化戰術指揮、角色習慣，並針對你的打法演化專屬反制——永遠別指望同一套路能奏效兩次。</div>
+                                <div class="mt-1">變異達到上限後可觸發基因進化——歷經三次進化後，電腦將徹底蛻變。</div>
+                                <div class="flex flex-wrap items-end justify-between gap-2 mt-1.5">
+                                    <div id="doom-evolution-stats" class="min-w-0 flex-1 text-[9px] text-fuchsia-300/90 font-mono font-bold space-y-0.5 break-words">
+                                        <div id="doom-stat-activated">已啟動變異: 0 / 134 • 注意</div>
+                                        <div id="doom-stat-generated">已產生變異: 0</div>
+                                        <div id="doom-stat-reflections">修正次數: 0</div>
+                                    </div>
+                                    <button id="btn-doom-evolve" type="button" disabled
+                                        class="shrink-0 px-2.5 py-1 rounded-md border border-zinc-600/70 bg-zinc-800/85 text-zinc-400 text-[9px] font-black tracking-wider uppercase transition-all cursor-not-allowed">
+                                        進化0/3
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- APOCALYPSE (天啟) Briefing & Lobby Power Selector -->
+                        <div id="apocalypse-mode-notice" class="hidden mt-2 p-2.5 rounded-lg bg-rose-950/65 border border-rose-500/60 text-left">
+                            <div class="text-[10px] leading-snug text-rose-100">
+                                <span class="font-black text-amber-300 tracking-wider">☄️ 天啟 — 變異與異能對決：</span>
+                                <div class="mt-0.5 text-rose-200/90">每 2 連勝提升 1 階（最高 LV.5）：電腦於預設能力外隨機多獲得 1 項異能，你亦可同步多選 1 項。按 <kbd class="px-1 py-0.5 bg-black/70 border border-amber-400/60 rounded text-amber-300 font-bold">SPACE</kbd> 發動、<kbd class="px-1 py-0.5 bg-black/70 border border-cyan-400/60 rounded text-cyan-300 font-bold">F</kbd> 切換（施放後冷卻 5 秒）。</div>
+                                <div class="mt-2 mb-1 flex items-center justify-between gap-2">
+                                    <span class="text-[9px] font-black text-amber-300 tracking-wider uppercase">選擇你的天啟能力（大廳配置）</span>
+                                    <span id="apocalypse-level-badge" class="text-[9px] font-mono font-black text-cyan-300">LV.1/5 • 1/1</span>
+                                </div>
+                                <div id="apocalypse-ability-selector" class="grid grid-cols-1 gap-1.5"></div>
+                                <div id="apocalypse-brain-stats" class="mt-2 pt-1.5 border-t border-rose-500/35 text-[9px] font-mono text-rose-200/90 space-y-0.5">
+                                    <div id="apoc-stat-summary">異能變異: 0/30 • 0 次施放</div>
+                                    <div id="apoc-stat-adaptation" class="text-cyan-300/90">異能適應: 0/40 情境 (0 次適應 • 0 次逼位)</div>
+                                    <div id="apoc-stat-counter" class="text-emerald-300/90">異能反制: 0/20 • 0 次應對</div>
+                                    <div id="apoc-stat-note" class="text-amber-300/90 truncate">觀察天啟戰術與異能反制中...</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bottom-Right: Team Choice (Color-Highlighted) + Start Button Below -->
+                    <div class="shrink-0 bg-black/65 backdrop-blur-sm rounded-xl p-3.5 border border-amber-500/40 flex flex-col gap-2.5 shadow-2xl">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[10px] text-amber-400 font-black tracking-widest uppercase">選擇起始隊伍</span>
+                            <span id="lobby-selected-team-label" class="text-[10px] font-mono font-black text-blue-300">CT SELECTED</span>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2">
+                            <button id="btn-select-ct" type="button"
+                                class="p-3 rounded-xl border-2 border-blue-400 bg-blue-600/35 text-white text-left shadow-[0_0_14px_rgba(59,130,246,0.45)] transition-all cursor-pointer">
+                                <div class="text-[9px] text-blue-200 font-bold tracking-wider">DEFEND</div>
+                                <div class="text-sm font-black tracking-wide">CT</div>
+                            </button>
+
+                            <button id="btn-select-t" type="button"
+                                class="p-3 rounded-xl border border-red-500/30 bg-black/55 hover:border-red-400/70 text-gray-400 hover:text-red-200 text-left transition-all cursor-pointer">
+                                <div class="text-[9px] text-red-400/70 font-bold tracking-wider">ATTACK</div>
+                                <div class="text-sm font-black tracking-wide">T</div>
+                            </button>
+                        </div>
+
+                        <button id="btn-start-match" type="button"
+                            class="w-full py-3.5 rounded-xl bg-blue-500 hover:bg-blue-400 text-white font-black text-sm tracking-[0.18em] uppercase shadow-lg transition-all transform hover:scale-[1.02] cursor-pointer">
+                            ▶ 開始遊戲
+                        </button>
+                    </div>
+                </aside>
+
+            </main>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="gameover-screen" class="absolute inset-0 bg-black/92 flex flex-col items-center justify-center z-40 p-4 hidden">
+            <div class="max-w-2xl w-full max-h-[92vh] overflow-y-auto text-center cs-box-bg p-6 rounded-2xl border-2 border-amber-500/60 shadow-2xl">
+                <div id="winner-tag" class="text-xs font-bold tracking-widest text-amber-400 mb-1">COUNTER-TERRORISTS WIN THE MATCH!</div>
+                <h1 id="winner-title" class="text-3xl md:text-4xl font-black text-green-400 tracking-wider mb-4">VICTORY!</h1>
+
+                <!-- Match Combat Stats -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+                    <div class="bg-black/60 p-3 rounded-xl border border-amber-500/20">
+                        <div class="text-[10px] text-amber-500/70 font-bold">FINAL SCORE</div>
+                        <div id="stat-score" class="text-xl font-black text-amber-300">16 - 12</div>
+                    </div>
+                    <div class="bg-black/60 p-3 rounded-xl border border-amber-500/20">
+                        <div class="text-[10px] text-amber-500/70 font-bold">KILLS / DEATHS</div>
+                        <div id="stat-kd" class="text-xl font-black text-amber-300">18 / 6</div>
+                    </div>
+                    <div class="bg-black/60 p-3 rounded-xl border border-amber-500/20">
+                        <div class="text-[10px] text-amber-500/70 font-bold">DAMAGE DEALT</div>
+                        <div id="stat-damage" class="text-xl font-black text-orange-400">0</div>
+                    </div>
+                    <div class="bg-black/60 p-3 rounded-xl border border-amber-500/20">
+                        <div class="text-[10px] text-amber-500/70 font-bold">EXP GAINED</div>
+                        <div id="stat-exp" class="text-xl font-black text-cyan-400">+0 XP</div>
+                    </div>
+                </div>
+
+                <!-- Overall Level Progress (15 Levels based on Lifetime Damage) -->
+                <div class="bg-black/60 p-3.5 rounded-xl border border-amber-500/30 mb-4 text-left">
+                    <div class="flex justify-between items-center mb-1.5">
+                        <div>
+                            <span class="text-[10px] text-amber-400 font-bold tracking-wider">OVERALL LEVEL: </span>
+                            <span id="post-overall-level" class="text-sm font-black text-white">Level 1 ⭐</span>
+                        </div>
+                        <span id="post-overall-dmg-text" class="text-[11px] text-gray-400 font-mono">0 / 2,500 DMG</span>
+                    </div>
+                    <div class="w-full bg-black h-2.5 rounded-full overflow-hidden border border-amber-500/30">
+                        <div id="post-overall-bar" class="bg-amber-400 h-full transition-all duration-500" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <!-- 4 Achievement / Mastery Progress Bars (Up to Lv. 15) -->
+                <div class="bg-black/60 p-3.5 rounded-xl border border-amber-500/30 mb-4 text-left">
+                    <div class="text-[10px] text-amber-400 font-bold tracking-wider mb-2.5">WEAPON & COMBAT MASTERIES (MAX LV. 15)</div>
+                    <div id="post-mastery-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+                </div>
+
+                <!-- Title Selection Panel -->
+                <div class="bg-black/60 p-3.5 rounded-xl border border-amber-500/30 mb-5 text-left">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-[10px] text-amber-400 font-bold tracking-wider">SELECT DISPLAY TITLE (UNLOCK AT LV. 1)</span>
+                        <span id="post-title-preview" class="text-xs font-black text-amber-300">Alex ⭐</span>
+                    </div>
+                    <div id="post-title-options" class="flex flex-wrap gap-2"></div>
+                </div>
+
+                <button id="btn-gameover-achievements"
+                    class="w-full py-2.5 mb-3 rounded-xl cs-box-bg border-2 border-cyan-500/60 hover:border-cyan-400 hover:bg-cyan-500/15 text-cyan-300 font-black text-xs tracking-widest uppercase transition-all cursor-pointer shadow-lg">
+                    🏆 VIEW ACHIEVEMENT HALL & RECORDS
+                </button>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <button id="btn-restart" class="py-4 bg-amber-500 hover:bg-amber-400 text-black font-black text-lg rounded-xl tracking-widest transition-all transform hover:scale-105 shadow-lg cursor-pointer">
+                        PLAY AGAIN
+                    </button>
+                    <button id="btn-gameover-menu" class="py-4 bg-neutral-800 hover:bg-neutral-700 border-2 border-amber-500/50 hover:border-amber-400 text-amber-300 font-black text-lg rounded-xl tracking-widest transition-all transform hover:scale-105 shadow-lg cursor-pointer">
+                        MAIN MENU
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="arsenal-modal" class="fixed inset-0 z-50 hidden bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-6xl h-[88vh] max-h-[820px] cs-box-bg border-2 border-amber-500/50 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        
+        <!-- Header -->
+        <div class="flex items-center justify-between px-6 py-3 border-b border-amber-500/30 bg-black/60">
+            <div class="flex items-center gap-3">
+                <span class="text-xl font-black tracking-widest text-amber-400">WEAPON ARSENAL</span>
+                <span class="text-xs text-gray-400 uppercase tracking-wider">Select Weapon & Skin</span>
+            </div>
+            <button id="btn-close-arsenal"
+                class="px-3.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/50 hover:bg-red-500/35 text-red-300 text-xs font-bold tracking-wider cursor-pointer transition-all">
+                CLOSE [ESC]
+            </button>
+        </div>
+
+        <!-- PART 1 (TOP HALF): 9-Weapon X-Axis x Skin Y-Axis Matrix -->
+        <div class="h-[44%] min-h-[230px] border-b border-amber-500/30 bg-black/40 overflow-auto p-3">
+            <table id="arsenal-matrix-table" class="w-full border-collapse text-center table-fixed min-w-[860px]">
+                <thead id="arsenal-matrix-head"></thead>
+                <tbody id="arsenal-matrix-body"></tbody>
+            </table>
+        </div>
+
+        <!-- PART 2 (MIDDLE BAR): Preview Mode Switch & Equip Controls -->
+        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-2.5 bg-black/70 border-b border-amber-500/25">
+            <div class="flex items-center gap-3">
+                <span id="arsenal-selected-weapon" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-black tracking-wider">
+                    AK-47
+                </span>
+                <span id="arsenal-selected-skin-name" class="text-sm md:text-base font-extrabold text-white tracking-wide">
+                    草源狂牛-開膛手
+                </span>
+                <span id="arsenal-rarity-badge" class="px-2 py-0.5 rounded bg-red-500/20 border border-red-500/50 text-red-400 text-[10px] font-black tracking-widest">
+                    COVERT
+                </span>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <!-- Toggle Button: Skin HUD vs Kill Banner -->
+                <div class="inline-flex rounded-lg p-0.5 bg-black/90 border border-amber-500/40">
+                    <button id="btn-arsenal-mode-hud"
+                        class="px-3 py-1 rounded-md text-xs font-extrabold tracking-wider bg-amber-500 text-black cursor-pointer transition-all">
+                        HUD INSPECT
+                    </button>
+                    <button id="btn-arsenal-mode-kb"
+                        class="px-3 py-1 rounded-md text-xs font-extrabold tracking-wider text-gray-300 hover:text-white cursor-pointer transition-all">
+                        KILL BANNER
+                    </button>
+                </div>
+
+                <!-- Equip Button -->
+                <button id="btn-arsenal-equip"
+                    class="px-5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black tracking-widest uppercase cursor-pointer transition-all shadow-md">
+                    EQUIP SKIN
+                </button>
+            </div>
+        </div>
+
+        <!-- PART 3 (LOWER HALF): Fine-Tuned Pixel Art Preview Stage -->
+        <div class="flex-1 relative flex flex-col items-center justify-center p-4 bg-gradient-to-b from-slate-950/90 to-black/95 overflow-hidden">
+            <div id="arsenal-preview-stage" class="flex items-center justify-center w-full h-full">
+                <img id="arsenal-preview-img"
+                    alt="Skin Preview"
+                    style="image-rendering: pixelated;"
+                    class="hidden rounded-xl border-2 border-amber-500/40 shadow-2xl object-contain transition-all duration-150" />
+                <div id="arsenal-preview-empty"
+                    class="hidden flex flex-col items-center justify-center px-8 py-6 rounded-xl border border-gray-700 bg-black/60 text-center">
+                    <span class="text-sm font-black tracking-widest text-gray-300 uppercase">STANDARD FACTORY FINISH</span>
+                    <span class="text-xs text-gray-500 mt-1">No custom HUD art or kill banner equipped</span>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<!-- Achievement Hall Modal -->
+<div id="achievement-hall-modal" class="fixed inset-0 z-50 hidden bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-6xl h-[90vh] max-h-[850px] cs-box-bg border-2 border-amber-500/50 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+
+        <!-- Header -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-6 py-3 border-b border-amber-500/30 bg-black/60">
+            <div class="flex items-center gap-3">
+                <span class="text-xl font-black tracking-widest text-amber-400">🏆 ACHIEVEMENT HALL</span>
+                <span id="ach-player-tag" class="px-2.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-xs font-black text-amber-200">
+                    Alex ⭐
+                </span>
+            </div>
+            <button id="btn-close-achievements"
+                class="px-3.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/50 hover:bg-red-500/35 text-red-300 text-xs font-bold tracking-wider cursor-pointer transition-all">
+                CLOSE [ESC]
+            </button>
+        </div>
+
+        <!-- Scrollable Two-Tier Hall Body -->
+        <div class="flex-1 overflow-y-auto p-5 space-y-5 bg-gradient-to-b from-slate-950/90 to-black/95">
+
+            <!-- TOP HALF: 6 Career Records & Combat Feats -->
+            <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                    <div class="text-[11px] font-black tracking-widest text-amber-400 uppercase">
+                        CAREER RECORDS & TACTICAL FEATS
+                    </div>
+                    <div id="ach-difficulty-filter" class="inline-flex rounded-lg p-0.5 bg-black/90 border border-amber-500/40 gap-0.5">
+                        <button id="btn-ach-filter-all" data-ach-filter="ALL"
+                            class="px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider bg-amber-500 text-black cursor-pointer transition-all">
+                            全部
+                        </button>
+                        <button id="btn-ach-filter-easy" data-ach-filter="EASY"
+                            class="px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-emerald-300 cursor-pointer transition-all">
+                            入門
+                        </button>
+                        <button id="btn-ach-filter-hard" data-ach-filter="HARD"
+                            class="px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-amber-300 cursor-pointer transition-all">
+                            進階
+                        </button>
+                        <button id="btn-ach-filter-expert" data-ach-filter="EXPERT"
+                            class="px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-red-300 cursor-pointer transition-all">
+                            專家
+                        </button>
+                        <button id="btn-ach-filter-doom" data-ach-filter="DOOM"
+                            class="px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-fuchsia-300 cursor-pointer transition-all">
+                            覺醒
+                        </button>
+                        <button id="btn-ach-filter-apocalypse" data-ach-filter="APOCALYPSE"
+                            class="px-2.5 py-1 rounded-md text-[10px] font-black tracking-wider text-gray-300 hover:text-rose-300 cursor-pointer transition-all">
+                            天啟
+                        </button>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <!-- 1. Highest Game Winning Streak -->
+                    <div class="bg-black/70 p-3.5 rounded-xl border border-amber-500/35 shadow-lg">
+                        <div class="text-[10px] font-bold tracking-wider text-amber-400/90 uppercase">🔥 HIGHEST GAME WIN STREAK</div>
+                        <div id="ach-win-streak" class="text-2xl font-black text-amber-300 mt-1">0 MATCHES</div>
+                        <div id="ach-current-streak" class="text-[11px] text-gray-400 mt-0.5">Current Streak: 0</div>
+                    </div>
+
+                    <!-- 2. Shortest Winning Round Timer -->
+                    <div class="bg-black/70 p-3.5 rounded-xl border border-cyan-500/35 shadow-lg">
+                        <div class="text-[10px] font-bold tracking-wider text-cyan-400 uppercase">⚡ SHORTEST WINNING ROUND</div>
+                        <div id="ach-shortest-win" class="text-2xl font-black text-cyan-300 mt-1 font-mono">-- / --</div>
+                        <div class="text-[11px] text-gray-400 mt-0.5">Elapsed / Clock Left (1m55s Round)</div>
+                    </div>
+
+                    <!-- 3. Highest Kills in Single Round -->
+                    <div class="bg-black/70 p-3.5 rounded-xl border border-emerald-500/35 shadow-lg">
+                        <div class="text-[10px] font-bold tracking-wider text-emerald-400 uppercase">💀 HIGHEST SINGLE-ROUND KILLS</div>
+                        <div id="ach-max-round-kills" class="text-2xl font-black text-emerald-300 mt-1">0 KILLS</div>
+                        <div id="ach-round-kills-sub" class="text-[11px] text-gray-400 mt-0.5">Peak Round Elimination</div>
+                    </div>
+
+                    <!-- 4. Highest Kills in a Game -->
+                    <div class="bg-black/70 p-3.5 rounded-xl border border-amber-500/35 shadow-lg">
+                        <div class="text-[10px] font-bold tracking-wider text-amber-400 uppercase">🎯 HIGHEST KILLS IN A GAME</div>
+                        <div id="ach-max-match-kills" class="text-2xl font-black text-white mt-1">0 KILLS</div>
+                        <div class="text-[11px] text-gray-400 mt-0.5">Single Match Record</div>
+                    </div>
+
+                    <!-- 5. Highest Headshots in a Game -->
+                    <div class="bg-black/70 p-3.5 rounded-xl border border-orange-500/35 shadow-lg">
+                        <div class="text-[10px] font-bold tracking-wider text-orange-400 uppercase">💥 HIGHEST HEADSHOTS IN A GAME</div>
+                        <div id="ach-max-match-hs" class="text-2xl font-black text-orange-300 mt-1">0 HEADSHOTS</div>
+                        <div class="text-[11px] text-gray-400 mt-0.5">Precision Match Record</div>
+                    </div>
+
+                    <!-- 6. Insta-Deleted (< 1.0s from 100 HP after spotting bot) -->
+                    <div class="bg-black/70 p-3.5 rounded-xl border border-red-500/40 shadow-lg">
+                        <div class="text-[10px] font-bold tracking-wider text-red-400 uppercase">👻 DELETED IN <1.0S (100 → 0 HP)</div>
+                        <div id="ach-insta-deleted" class="text-2xl font-black text-red-400 mt-1">0 TIMES</div>
+                        <div class="text-[11px] text-gray-400 mt-0.5">Eliminated <1s After Spotting Bot at 100 HP</div>
+                    </div>
+                </div>
+
+                <!-- 天啟 Exclusive Row: Ability Eliminations (Visible only when ☄️ 天啟 tab is active) -->
+                <div id="ach-apocalypse-abilities-section" class="hidden mt-5 p-4 rounded-2xl bg-gradient-to-b from-rose-950/30 to-black/70 border border-rose-500/35 shadow-xl">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-black tracking-widest text-amber-300 uppercase">☄️ 天啟異能擊殺統計</span>
+                            <span id="ach-apoc-ability-total" class="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-400/40 text-[10px] font-mono font-black text-rose-200">
+                                TOTAL: 0 KILLS
+                            </span>
+                        </div>
+                        <span class="text-[10px] font-bold tracking-wider text-rose-200/75">
+                            計入異能生效期間及結束後 3 秒內之擊殺
+                        </span>
+                    </div>
+                    <div id="ach-apocalypse-abilities-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"></div>
+                </div>
+            </div>
+
+            <!-- BOTTOM HALF: Lifetime Totals, Weapon-Type Breakdown & Masteries -->
+            <div class="border-t border-amber-500/25 pt-5 space-y-5">
+                <div class="text-[11px] font-black tracking-widest text-amber-400 uppercase">
+                    LIFETIME COMBAT TOTALS, WEAPON STATS & MASTERIES
+                </div>
+
+                <!-- Overall Rank + Lifetime Kills + Lifetime Damage -->
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                    <div class="lg:col-span-6 bg-black/70 p-3.5 rounded-xl border border-amber-500/30 flex flex-col justify-center">
+                        <div class="flex justify-between items-center mb-1.5">
+                            <div>
+                                <span class="text-[10px] text-amber-400 font-bold tracking-wider">COMBAT RANK: </span>
+                                <span id="ach-overall-level" class="text-sm font-black text-white">Level 1 ⭐</span>
+                            </div>
+                            <span id="ach-overall-dmg-progress" class="text-[11px] text-gray-400 font-mono">0 / 2,500 DMG</span>
+                        </div>
+                        <div class="w-full bg-black h-2.5 rounded-full overflow-hidden border border-amber-500/30">
+                            <div id="ach-overall-bar" class="bg-amber-400 h-full transition-all duration-500" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-3 bg-black/70 p-3.5 rounded-xl border border-emerald-500/30 flex flex-col justify-center">
+                        <div class="text-[10px] font-bold tracking-wider text-emerald-400 uppercase">TOTAL LIFETIME KILLS</div>
+                        <div id="ach-total-kills" class="text-2xl font-black text-emerald-300 mt-0.5">0</div>
+                    </div>
+
+                    <div class="lg:col-span-3 bg-black/70 p-3.5 rounded-xl border border-orange-500/30 flex flex-col justify-center">
+                        <div class="text-[10px] font-bold tracking-wider text-orange-400 uppercase">TOTAL DAMAGE DEALT</div>
+                        <div id="ach-total-damage" class="text-2xl font-black text-orange-300 mt-0.5">0</div>
+                    </div>
+                </div>
+
+                <!-- Kills & Damage Dealt by Weapon Type -->
+                <div>
+                    <div class="text-[10px] font-bold tracking-wider text-gray-300 uppercase mb-2">
+                        BREAKDOWN BY WEAPON TYPE (KILLS & DAMAGE DEALT)
+                    </div>
+                    <div id="ach-weapon-breakdown" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"></div>
+                </div>
+
+                <!-- Weapon & Combat Masteries (Up to Lv. 15 + Title Equip) -->
+                <div>
+                    <div class="text-[10px] font-bold tracking-wider text-gray-300 uppercase mb-2">
+                        WEAPON & COMBAT MASTERIES (MAX LV. 15 — UNLOCK & EQUIP TITLES)
+                    </div>
+                    <div id="ach-mastery-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"></div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+<script type="module" src="./js-main.js"></script>
+</body>
+</html>
