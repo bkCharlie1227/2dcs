@@ -2566,16 +2566,9 @@ function renderBotKillBanners(ctx, screenWidth, screenHeight, activeFocus, viewe
     ctx.restore();
 }
 
-const HE_KILL_FRAMES_TIMING = [
-    { start: 0.00, end: 0.12 }, // 01: Detonation Spark
-    { start: 0.12, end: 0.28 }, // 02: Eruption Wing Flare
-    { start: 0.28, end: 0.48 }, // 03: Spiral Vortex Spin-Up
-    { start: 0.48, end: 0.76 }, // 04: Peak Celestial Bloom (longest hold)
-    { start: 0.76, end: 1.02 }, // 05: Outer Dispersal
-    { start: 1.02, end: 1.35 }  // 06: Final Dissipation
-];
-const HE_KILL_TOTAL_DURATION = 1.35;
-const HE_KILL_CROSSFADE = 0.055;
+// Keyframe peak timestamps (seconds) for frames 01..06
+const HE_KILL_KEYFRAMES = [0.00, 0.14, 0.34, 0.58, 0.88, 1.14];
+const HE_KILL_TOTAL_DURATION = 1.48;
 
 function renderHEKillEffects(ctx, activeFocus, viewerTeam, player) {
     if (!world.heKillEffects || world.heKillEffects.length === 0) return;
@@ -2609,49 +2602,54 @@ function renderHEKillEffects(ctx, activeFocus, viewerTeam, player) {
         }
         if (visAlpha <= 0.01) continue;
 
-        // Nonlinear scale momentum: fast punch -> bloom hold -> airy dispersal
-        let scale = 1.0;
-        if (el < 0.12) {
-            const t = el / 0.12;
-            scale = 0.52 + 0.50 * (1 - Math.pow(1 - t, 3));
-        } else if (el < 0.48) {
-            scale = 1.02 + 0.08 * ((el - 0.12) / 0.36);
-        } else if (el < 0.76) {
-            scale = 1.10 + 0.05 * Math.sin(((el - 0.48) / 0.28) * Math.PI * 0.5);
+        // Continuous overall scale curve: snappy detonation punch -> lush bloom -> airy drift
+        let baseScale = 1.0;
+        if (el < 0.14) {
+            const t = el / 0.14;
+            const ease = 1 - Math.pow(1 - t, 3);
+            baseScale = 0.60 + 0.40 * ease;
+        } else if (el < 0.62) {
+            const t = (el - 0.14) / 0.48;
+            const ease = t * t * (3 - 2 * t);
+            baseScale = 1.00 + 0.12 * ease;
         } else {
-            const t = (el - 0.76) / (HE_KILL_TOTAL_DURATION - 0.76);
-            scale = 1.15 + 0.18 * (1 - Math.pow(1 - t, 2));
+            const t = (el - 0.62) / (HE_KILL_TOTAL_DURATION - 0.62);
+            const ease = 1 - Math.pow(1 - t, 2);
+            baseScale = 1.12 + 0.18 * ease;
         }
 
-        // Smooth vortex rotation starting during Frame 3..6
-        const spinT = Math.max(0, (el - 0.24) / (HE_KILL_TOTAL_DURATION - 0.24));
-        const spinAngle = (fx.baseAngle || 0) + (fx.spinDir || 1) * (spinT * spinT * 0.92);
+        // Smooth S-curve vortex rotation (starts gently after burst, coasts to rest in dissipation)
+        const spinT = Math.max(0, Math.min(1, (el - 0.12) / (HE_KILL_TOTAL_DURATION - 0.12)));
+        const spinEase = spinT * spinT * (3 - 2 * spinT);
+        const spinAngle = (fx.baseAngle || 0) + (fx.spinDir || 1) * (spinEase * 0.85);
 
-        // Overall fade-out across the tail of Frame 6
-        const tailFade = el > 1.04
-            ? Math.max(0, 1.0 - (el - 1.04) / (HE_KILL_TOTAL_DURATION - 1.04))
+        // Clean fade-in on impact & soft fade-out across Frame 6 tail
+        const entryFade = el < 0.04 ? (0.75 + 0.25 * (el / 0.04)) : 1.0;
+        const tailStart = HE_KILL_KEYFRAMES[HE_KILL_KEYFRAMES.length - 1];
+        const tailFade = el > tailStart
+            ? Math.pow(Math.max(0, 1.0 - (el - tailStart) / (HE_KILL_TOTAL_DURATION - tailStart)), 1.35)
             : 1.0;
-        const masterAlpha = tailFade * visAlpha;
+        const masterAlpha = entryFade * tailFade * visAlpha;
 
         ctx.save();
         ctx.translate(fx.x, fx.y);
 
-        // 1. Expanding violet shockwave ring & initial impact flash (0.00s - 0.30s)
-        if (el < 0.30) {
-            const rt = el / 0.30;
+        // 1. Expanding violet shockwave ring & initial impact flash (0.00s - 0.28s)
+        if (el < 0.28) {
+            const rt = el / 0.28;
             const ringR = 18 + (1 - Math.pow(1 - rt, 3)) * 102;
-            ctx.strokeStyle = `rgba(192, 132, 252, ${((1 - rt) * 0.80 * visAlpha).toFixed(3)})`;
-            ctx.lineWidth = 3.0 * (1 - rt * 0.65);
+            ctx.strokeStyle = `rgba(192, 132, 252, ${((1 - rt) * 0.72 * visAlpha).toFixed(3)})`;
+            ctx.lineWidth = 2.8 * (1 - rt * 0.65);
             ctx.beginPath();
             ctx.arc(0, 0, ringR, 0, Math.PI * 2);
             ctx.stroke();
 
-            if (el < 0.14) {
-                const ft = el / 0.14;
-                const fR = 26 + ft * 48;
+            if (el < 0.12) {
+                const ft = el / 0.12;
+                const fR = 24 + ft * 46;
                 const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, fR);
-                grad.addColorStop(0.0, `rgba(255, 255, 255, ${((1 - ft) * 0.90 * visAlpha).toFixed(3)})`);
-                grad.addColorStop(0.45, `rgba(192, 132, 252, ${((1 - ft) * 0.55 * visAlpha).toFixed(3)})`);
+                grad.addColorStop(0.0, `rgba(255, 255, 255, ${((1 - ft) * 0.82 * visAlpha).toFixed(3)})`);
+                grad.addColorStop(0.45, `rgba(192, 132, 252, ${((1 - ft) * 0.48 * visAlpha).toFixed(3)})`);
                 grad.addColorStop(1.0, "rgba(147, 51, 234, 0)");
                 ctx.fillStyle = grad;
                 ctx.beginPath();
@@ -2660,39 +2658,51 @@ function renderHEKillEffects(ctx, activeFocus, viewerTeam, player) {
             }
         }
 
-        // 2. Crossfaded 6-frame 256x256 sprites
-        const drawSize = 210 * scale;
+        // 2. Continuous equal-power cross-morph across the 6 untouched transparent frames
+        const drawSize = 210 * baseScale;
         ctx.save();
         ctx.rotate(spinAngle);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
 
-        for (let fIdx = 0; fIdx < HE_KILL_FRAMES_TIMING.length; fIdx++) {
-            const seg = HE_KILL_FRAMES_TIMING[fIdx];
-            const fadeIn = fIdx === 0 ? 0 : HE_KILL_CROSSFADE;
-            const fadeOut = fIdx === HE_KILL_FRAMES_TIMING.length - 1 ? 0 : HE_KILL_CROSSFADE;
-            if (el < seg.start - fadeIn || el > seg.end + fadeOut) continue;
+        const lastIdx = HE_KILL_KEYFRAMES.length - 1;
+        if (el >= HE_KILL_KEYFRAMES[lastIdx]) {
+            const sprite = frames[lastIdx];
+            if (sprite && sprite.complete && sprite.naturalWidth > 0 && masterAlpha > 0.01) {
+                const tailDrift = (el - tailStart) / (HE_KILL_TOTAL_DURATION - tailStart);
+                const sSize = drawSize * (1.0 + tailDrift * 0.08);
+                ctx.globalAlpha = masterAlpha;
+                ctx.drawImage(sprite, -sSize * 0.5, -sSize * 0.5, sSize, sSize);
+            }
+        } else {
+            let k = 0;
+            while (k < lastIdx - 1 && el >= HE_KILL_KEYFRAMES[k + 1]) k++;
 
-            const sprite = frames[fIdx];
-            if (!sprite || !sprite.complete || sprite.naturalWidth <= 0) continue;
+            const t0 = HE_KILL_KEYFRAMES[k];
+            const t1 = HE_KILL_KEYFRAMES[k + 1];
+            const u = Math.max(0, Math.min(1, (el - t0) / Math.max(0.001, t1 - t0)));
+            const s = u * u * (3 - 2 * u); // Smoothstep
 
-            let weight = 1.0;
-            if (fadeIn > 0 && el < seg.start) {
-                const u = (el - (seg.start - fadeIn)) / fadeIn;
-                weight = u * u * (3 - 2 * u);
-            } else if (fadeOut > 0 && el > seg.end) {
-                const u = 1.0 - (el - seg.end) / fadeOut;
-                weight = u * u * (3 - 2 * u);
+            const alphaOut = Math.cos(s * Math.PI * 0.5) * masterAlpha;
+            const alphaIn  = Math.sin(s * Math.PI * 0.5) * masterAlpha;
+
+            const sprOut = frames[k];
+            if (sprOut && sprOut.complete && sprOut.naturalWidth > 0 && alphaOut > 0.01) {
+                const outSize = drawSize * (1.0 + s * 0.09);
+                ctx.globalAlpha = alphaOut;
+                ctx.drawImage(sprOut, -outSize * 0.5, -outSize * 0.5, outSize, outSize);
             }
 
-            const a = weight * masterAlpha;
-            if (a <= 0.01) continue;
-            ctx.globalAlpha = a;
-            ctx.drawImage(sprite, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
+            const sprIn = frames[k + 1];
+            if (sprIn && sprIn.complete && sprIn.naturalWidth > 0 && alphaIn > 0.01) {
+                const inSize = drawSize * (0.91 + s * 0.09);
+                ctx.globalAlpha = alphaIn;
+                ctx.drawImage(sprIn, -inSize * 0.5, -inSize * 0.5, inSize, inSize);
+            }
         }
         ctx.restore();
 
-        // 3. Drifting lavender/white petal motes during Bloom -> Dissipation (0.35s - 1.35s)
+        // 3. Drifting lavender/white petal motes during Bloom -> Dissipation (0.35s - 1.48s)
         if (el >= 0.35 && fx.motes) {
             const mt = (el - 0.35) / (HE_KILL_TOTAL_DURATION - 0.35);
             const mEase = 1 - Math.pow(1 - mt, 2);
