@@ -940,6 +940,7 @@ export function returnToMainMenu() {
     world.activeStreakBanner = null;
     world.botKillBanners = [];
     world.killFinishers = [];
+    world.heKillEffects = [];
     world.hitmarkers = [];
     world.directionalIndicators = [];
     if (bannerHideTimeout) {
