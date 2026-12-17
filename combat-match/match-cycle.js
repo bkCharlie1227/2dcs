@@ -26,7 +26,8 @@ import {
     recordAWPDangerSpot,
     updateAWPDangerMemoryForNewRound,
     recordDoomMatchOutcome,
-    resetApocalypseRoundState
+    resetApocalypseRoundState,
+    spawnHEKillEffect
 } from '../state.js';
 import {
     MAP,
@@ -398,6 +399,7 @@ export function startNewMatch(selectedTeam) {
     resetApocalypseRoundState();
     world.decals = [];
     world.killFinishers = [];
+    world.heKillEffects = [];
     world.botKillBanners = [];
     world.hitmarkers = [];
     world.directionalIndicators = [];
@@ -619,6 +621,7 @@ export function startRound() {
     world.activeStreakBanner = null;
     world.botKillBanners = [];
     world.killFinishers = [];
+    world.heKillEffects = [];
     world.hitmarkers = [];
     world.directionalIndicators = [];
     world.decals = [];
@@ -896,6 +899,13 @@ export function handleKill(killer, victim, isHeadshot, weaponName) {
             const reward = matchedWep?.killReward ?? 300;
             killer.money = Math.min(16000, (killer.money || 0) + reward);
         }
+    }
+
+    const wepUpper = String(weaponName || "").toUpperCase();
+    const isHEKill = wepUpper === "HE GRENADE" || wepUpper === "HEGRENADE";
+    if (isHEKill && killer && victim && killer !== victim && !isTeamkill &&
+        (killer === world.player || isGoldApexBot(killer))) {
+        spawnHEKillEffect(killer, victim);
     }
 
     // If the Mid CT bot dies within the first 20s nearby his chosen defense spot/site, halve that option's probability next round
