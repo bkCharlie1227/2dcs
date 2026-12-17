@@ -708,7 +708,7 @@ function updateGame(dt) {
                 cancelPlayerBombAction(player);
             }
 
-            if (matchState.roundPhase === "COMBAT" && (mouse.isDown || mouse.isRightDown) && (player.equipTimer || 0) <= 0) {
+            if ((mouse.isDown || mouse.isRightDown) && (player.equipTimer || 0) <= 0) {
                 performAttack(player, mouse.worldX, mouse.worldY, mouse.isRightDown);
             }
 
