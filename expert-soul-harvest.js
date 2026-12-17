@@ -1566,14 +1566,19 @@ export function renderExpertKillBanner(ctx, canvasWidth, canvasHeight) {
     const masterAlpha = clamp01(el / 0.16) * (1 - exitT);
 
     const W = 320, H = 62;
-    if (!cachedBannerAnchor && typeof document !== "undefined") {
-        const healthBox = document.getElementById("hud-health")?.closest(".cs-box-bg");
-        if (healthBox) {
+    if (!cachedBannerAnchor && typeof document !== "undefined" && ctx?.canvas) {
+        const healthBox = document.getElementById("hud-health-box") || document.getElementById("hud-health")?.closest(".cs-box-bg");
+        const cRect = ctx.canvas.getBoundingClientRect();
+        if (healthBox && cRect.width > 0 && cRect.height > 0) {
             const rect = healthBox.getBoundingClientRect();
             if (rect.width > 0 && rect.height > 0) {
+                const scaleX = canvasWidth / cRect.width;
+                const scaleY = canvasHeight / cRect.height;
+                const rawX = (rect.right + 10 - cRect.left) * scaleX;
+                const rawY = (rect.bottom - cRect.top) * scaleY - H;
                 cachedBannerAnchor = {
-                    x: Math.round(rect.right + 10),
-                    y: Math.round(rect.bottom - H)
+                    x: Math.round(Math.max(8, Math.min(canvasWidth - W - 8, rawX))),
+                    y: Math.round(Math.max(8, Math.min(canvasHeight - H - 8, rawY)))
                 };
             }
         }
