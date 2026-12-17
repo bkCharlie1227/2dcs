@@ -761,6 +761,47 @@ export function triggerStreakKillShowcase(attacker, victim, isHeadshot = false) 
     };
 }
 
+export function spawnHEKillEffect(killer, victim) {
+    if (!victim || victim.isApocalypseClone) return;
+    if (artAssets && artAssets.preloadHEKillFrames) {
+        artAssets.preloadHEKillFrames('./');
+    }
+
+    if (!Array.isArray(world.heKillEffects)) {
+        world.heKillEffects = [];
+    }
+
+    const nowSec = performance.now() / 1000;
+    const motes = [];
+    for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+        motes.push({
+            angle: ang,
+            startDist: 22 + rnd() * 24,
+            travelDist: 58 + rnd() * 44,
+            swirl: (i % 2 === 0 ? 1 : -1) * (0.45 + rnd() * 0.45),
+            size: rnd() < 0.45 ? 3.2 : 2.2,
+            phase: rnd() * Math.PI * 2,
+            bright: i % 2 === 0
+        });
+    }
+
+    world.heKillEffects.push({
+        x: victim.x,
+        y: victim.y,
+        killer: killer || null,
+        isPlayerKill: Boolean(killer && killer === world.player),
+        startTime: nowSec,
+        baseAngle: (rnd() - 0.5) * 0.28,
+        spinDir: rnd() < 0.5 ? 1 : -1,
+        motes
+    });
+
+    if (world.heKillEffects.length > 8) {
+        world.heKillEffects.shift();
+    }
+}
+
 // --- SEEDED PRNG & DETERMINISTIC ANGLE MATH ---
 let prngState = 1337;
 
@@ -840,6 +881,7 @@ export const world = {
     decals: [],
     corpses: [],
     killFinishers: [],
+    heKillEffects: [],
     hitmarkers: [],
     directionalIndicators: [],
     droppedWeapons: [],
@@ -1140,6 +1182,7 @@ export function resetTacticalIntelForRound(clearMatchMemory = false) {
     world.tacticalIntel.squadOrders = { CT: {}, T: {} };
     world.tacticalIntel.lastOrderUpdate = { CT: 0, T: 0 };
     world.killFinishers = [];
+    world.heKillEffects = [];
     world.activeStreakBanner = null;
     resetRoundSoulHarvestVFX();
     resetRoundEasyPurifyVFX();
@@ -3615,9 +3658,11 @@ class ArtAssetManager {
         this.topDownSkinSprites = {};  // skinId -> trimmed canvas/image (蜜語頑心 -> { left, right })
         this.grenadeSprites = {};      // HEGRENADE | SMOKE | FLASH | MOLOTOV -> procedural pixel-art canvas
         this.streakBadges = {};        // EASY | HARD | EXPERT -> loaded PNG badge images
+        this.heKillFrames = [];        // 6x 256x256 transparent HE kill feather burst frames
         this.preloadPromise = null;
         this.topDownPromise = null;
         this.streakBadgePromise = null;
+        this.heKillPromise = null;
         this._buildGrenadePixelArt();
     }
 
@@ -3731,6 +3776,201 @@ class ArtAssetManager {
             if (missingAny) this.streakBadgePromise = null;
         });
         return this.streakBadgePromise;
+    }
+
+    getHEKillFrames() {
+        return this.heKillFrames;
+    }
+
+    _extractWhiteBgVFXFrame(img, isDissipationFrame = false) {
+        try {
+            const SIZE = 256;
+            const c = document.createElement("canvas");
+            c.width = SIZE;
+            c.height = SIZE;
+            const g = c.getContext("2d", { willReadFrequently: true });
+            g.imageSmoothingEnabled = true;
+            g.imageSmoothingQuality = "high";
+            g.drawImage(img, 0, 0, SIZE, SIZE);
+
+            const imgData = g.getImageData(0, 0, SIZE, SIZE);
+            const data = imgData.data;
+
+            if (isDissipationFrame) {
+                // Frame 6: loose lavender feathers & stardust (smooth luminance-to-alpha matte)
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i], gr = data[i + 1], b = data[i + 2];
+                    const minC = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+                    const darkness = 255 - minC;
+                    if (darkness <= 6) {
+                        data[i + 3] = 0;
+                        continue;
+                    }
+                    const softMask = darkness < 18 ? (darkness - 6) / 12 : 1.0;
+                    const a = Math.min(1.0, Math.pow(darkness / 255, 0.72) * 1.55) * softMask;
+                    if (a <= 0.004) {
+                        data[i + 3] = 0;
+                        continue;
+                    }
+                    data[i]     = Math.max(0, Math.min(255, Math.round(255 - (255 - r) / a)));
+                    data[i + 1] = Math.max(0, Math.min(255, Math.round(255 - (255 - gr) / a)));
+                    data[i + 2] = Math.max(0, Math.min(255, Math.round(255 - (255 - b) / a)));
+                    data[i + 3] = Math.round(a * 255);
+                }
+            } else {
+                // Frames 1-5: border flood-fill strips exterior white while keeping outlined white feathers opaque
+                const total = SIZE * SIZE;
+                const exterior = new Uint8Array(total);
+                const queue = new Int32Array(total);
+                let head = 0, tail = 0;
+
+                const isExteriorWhite = (pIdx) => {
+                    const o = pIdx * 4;
+                    const r = data[o], gr = data[o + 1], b = data[o + 2];
+                    const minC = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+                    const maxC = r > gr ? (r > b ? r : b) : (gr > b ? gr : b);
+                    return minC >= 240 && (maxC - minC) <= 14;
+                };
+
+                const enqueueExt = (x, y) => {
+                    if (x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
+                    const pIdx = y * SIZE + x;
+                    if (exterior[pIdx]) return;
+                    if (isExteriorWhite(pIdx)) {
+                        exterior[pIdx] = 1;
+                        queue[tail++] = pIdx;
+                    }
+                };
+
+                for (let x = 0; x < SIZE; x++) {
+                    enqueueExt(x, 0);
+                    enqueueExt(x, SIZE - 1);
+                }
+                for (let y = 0; y < SIZE; y++) {
+                    enqueueExt(0, y);
+                    enqueueExt(SIZE - 1, y);
+                }
+
+                while (head < tail) {
+                    const pIdx = queue[head++];
+                    data[pIdx * 4 + 3] = 0;
+                    const x = pIdx % SIZE;
+                    const y = (pIdx - x) / SIZE;
+                    enqueueExt(x - 1, y);
+                    enqueueExt(x + 1, y);
+                    enqueueExt(x, y - 1);
+                    enqueueExt(x, y + 1);
+                }
+
+                // Softly de-fringe outer lavender glow (stops at dark ink outlines so inner feathers stay crisp)
+                const haloDist = new Uint8Array(total);
+                let hHead = 0, hTail = 0;
+                for (let pIdx = 0; pIdx < total; pIdx++) {
+                    if (!exterior[pIdx]) continue;
+                    const x = pIdx % SIZE;
+                    const y = (pIdx - x) / SIZE;
+                    const neighbors = [
+                        x > 0 ? pIdx - 1 : -1,
+                        x < SIZE - 1 ? pIdx + 1 : -1,
+                        y > 0 ? pIdx - SIZE : -1,
+                        y < SIZE - 1 ? pIdx + SIZE : -1
+                    ];
+                    for (let n = 0; n < 4; n++) {
+                        const nb = neighbors[n];
+                        if (nb < 0 || exterior[nb] || haloDist[nb] > 0) continue;
+                        const o = nb * 4;
+                        const r = data[o], gr = data[o + 1], b = data[o + 2];
+                        const minC = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+                        const maxC = r > gr ? (r > b ? r : b) : (gr > b ? gr : b);
+                        if (maxC >= 185 && minC >= 115) {
+                            haloDist[nb] = 1;
+                            queue[hTail++] = nb;
+                        }
+                    }
+                }
+
+                const MAX_HALO = 14;
+                while (hHead < hTail) {
+                    const pIdx = queue[hHead++];
+                    const dist = haloDist[pIdx];
+                    const o = pIdx * 4;
+                    const r = data[o], gr = data[o + 1], b = data[o + 2];
+                    const minC = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+                    const maxC = r > gr ? (r > b ? r : b) : (gr > b ? gr : b);
+                    const darkness = 255 - minC;
+                    const chroma = maxC - minC;
+                    const strength = Math.max(darkness, chroma * 1.15);
+
+                    let a = Math.min(1.0, Math.pow(strength / 255, 0.72) * 1.75);
+                    if (dist > 9) {
+                        const seamT = (dist - 9) / (MAX_HALO - 9);
+                        a = a + (1.0 - a) * seamT;
+                    }
+                    if (a <= 0.01) {
+                        data[o + 3] = 0;
+                    } else if (a < 0.995) {
+                        data[o]     = Math.max(0, Math.min(255, Math.round(255 - (255 - r) / a)));
+                        data[o + 1] = Math.max(0, Math.min(255, Math.round(255 - (255 - gr) / a)));
+                        data[o + 2] = Math.max(0, Math.min(255, Math.round(255 - (255 - b) / a)));
+                        data[o + 3] = Math.round(a * 255);
+                    }
+
+                    if (dist < MAX_HALO) {
+                        const x = pIdx % SIZE;
+                        const y = (pIdx - x) / SIZE;
+                        const neighbors = [
+                            x > 0 ? pIdx - 1 : -1,
+                            x < SIZE - 1 ? pIdx + 1 : -1,
+                            y > 0 ? pIdx - SIZE : -1,
+                            y < SIZE - 1 ? pIdx + SIZE : -1
+                        ];
+                        for (let n = 0; n < 4; n++) {
+                            const nb = neighbors[n];
+                            if (nb < 0 || exterior[nb] || haloDist[nb] > 0) continue;
+                            const no = nb * 4;
+                            const nr = data[no], ng = data[no + 1], nbC = data[no + 2];
+                            const nMin = nr < ng ? (nr < nbC ? nr : nbC) : (ng < nbC ? ng : nbC);
+                            const nMax = nr > ng ? (nr > nbC ? nr : nbC) : (ng > nbC ? ng : nbC);
+                            if (nMax >= 185 && nMin >= 115) {
+                                haloDist[nb] = dist + 1;
+                                queue[hTail++] = nb;
+                            }
+                        }
+                    }
+                }
+            }
+
+            g.putImageData(imgData, 0, 0);
+            const persistentImg = new Image();
+            persistentImg.src = c.toDataURL("image/png");
+            return persistentImg;
+        } catch (_) {
+            return img;
+        }
+    }
+
+    preloadHEKillFrames(basePath = "./") {
+        if (this.heKillPromise) return this.heKillPromise;
+        const files = [
+            "he_kill_1.png",
+            "he_kill_2.png",
+            "he_kill_3.png",
+            "he_kill_4.png",
+            "he_kill_5.png",
+            "he_kill_6.png"
+        ];
+        this.heKillPromise = Promise.all(
+            files.map(async (fileName, idx) => {
+                const img = await this._loadImageWithFallback([`${basePath}${fileName}`]);
+                if (img) {
+                    this.heKillFrames[idx] = this._extractWhiteBgVFXFrame(img, idx === 5);
+                }
+            })
+        ).finally(() => {
+            const missingAny = files.some((_, idx) => !this.heKillFrames[idx]);
+            if (missingAny) this.heKillPromise = null;
+        });
+        return this.heKillPromise;
     }
 
     _trimTransparentSprite(img) {
@@ -3944,6 +4184,7 @@ class ArtAssetManager {
     preloadAllSkins(basePath = "./") {
         this.preloadTopDownArt(basePath);
         this.preloadStreakBadges(basePath);
+        this.preloadHEKillFrames(basePath);
         if (this.preloadPromise) return this.preloadPromise;
 
         const allSkins = Object.values(WEAPON_SKINS).flat();
