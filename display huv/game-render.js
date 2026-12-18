@@ -1606,14 +1606,21 @@ function renderOperativeRig(ctx, char, renderAngle, isGoldBot, drawX = char.x, d
     const frameDt = Math.min(0.05, Math.max(0.001, nowSec - (char._lastStanceTick || nowSec)));
     char._lastStanceTick = nowSec;
 
-    const targetStance = (isMoving && !char.isSilentWalking && !isScoped && !isShooting) ? 1.0 : 0.0;
+    const botEngagingStraight = Boolean(
+        char.isBot && wepKey !== "DUALIES" && (isShooting || (char.targetEnemy && !char.targetEnemy.isDead))
+    );
+    const targetStance = (isMoving && !char.isSilentWalking && !isScoped && !isShooting && !botEngagingStraight) ? 1.0 : 0.0;
     char.stanceProgress = char.stanceProgress !== undefined ? char.stanceProgress : 0;
 
-    // Fast raise into combat shot (22/s), smooth gradual ease-out into sprint carry (5.5/s)
-    const transitionSpeed = targetStance < char.stanceProgress ? 22.0 : 5.5;
-    char.stanceProgress += (targetStance - char.stanceProgress) * (1 - Math.exp(-transitionSpeed * frameDt));
-    if (Math.abs(targetStance - char.stanceProgress) < 0.002) {
-        char.stanceProgress = targetStance;
+    if (botEngagingStraight && isShooting) {
+        char.stanceProgress = 0;
+    } else {
+        // Fast raise into combat shot (22/s), smooth gradual ease-out into sprint carry (5.5/s)
+        const transitionSpeed = targetStance < char.stanceProgress ? 22.0 : 5.5;
+        char.stanceProgress += (targetStance - char.stanceProgress) * (1 - Math.exp(-transitionSpeed * frameDt));
+        if (Math.abs(targetStance - char.stanceProgress) < 0.002) {
+            char.stanceProgress = targetStance;
+        }
     }
 
     const rawT = char.stanceProgress;
@@ -1801,7 +1808,12 @@ function renderEntitiesLayer(ctx, activeFocus, viewerTeam, player) {
             continue;
         }
 
-        if (!rawVisible || charAlpha <= 0.01) continue;
+        if (!rawVisible || charAlpha <= 0.01) {
+            char._wasRawVisible = false;
+            continue;
+        }
+        const justAppeared = !char._wasRawVisible;
+        char._wasRawVisible = true;
         const drawX = char.x;
         const drawY = char.y;
         const fadeShiftX = 0;
@@ -1816,10 +1828,16 @@ function renderEntitiesLayer(ctx, activeFocus, viewerTeam, player) {
         // Smooth high-refresh visual interpolation synced 1:1 with the bot's true AI vision & free-look angle
         let renderAngle = rawVisible ? char.angle : (char._lastSeenAngle ?? char.angle);
         if (char.isBot) {
-            if (char._smoothRenderAngle === undefined || !Number.isFinite(char._smoothRenderAngle)) {
+            const wepKey = char.getEquippedKey ? char.getEquippedKey() : "";
+            const holdDur = OPERATIVE_RIG_CONFIG.stanceHoldDuration ?? 1.0;
+            const timeSinceShot = (char.lastShotTime || 0) > 0 ? (world.gameTime - char.lastShotTime) : Infinity;
+            const inCombatAngleLock = wepKey !== "DUALIES" && (
+                (timeSinceShot >= 0 && timeSinceShot < holdDur) ||
+                Boolean(char.targetEnemy && !char.targetEnemy.isDead)
+            );
+            if (justAppeared || inCombatAngleLock || char._smoothRenderAngle === undefined || !Number.isFinite(char._smoothRenderAngle)) {
                 char._smoothRenderAngle = renderAngle;
-            }
-            if (rawVisible) {
+            } else if (rawVisible) {
                 const angDiff = normalizeAngle(char.angle - char._smoothRenderAngle);
                 char._smoothRenderAngle = normalizeAngle(
                     char._smoothRenderAngle + angDiff * (1 - Math.exp(-22.0 * frameDt))
