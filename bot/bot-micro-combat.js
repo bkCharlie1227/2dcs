@@ -369,17 +369,20 @@ export function getBotCombatAimPoint(bot, target, dt) {
         bot.perceivedAim.targetId !== target.id ||
         (world.gameTime - bot.perceivedAim.lastTime) > 0.45) {
         const isSprayTransfer = Boolean(bot.isSprayTransferring && (bot.shotsFired || 0) >= 2);
+        const initVelGain = isSniper ? 0.72 : 0.45;
         bot.perceivedAim = {
             targetId: target.id,
             x: isSprayTransfer && bot.perceivedAim ? (bot.perceivedAim.x * 0.45 + target.x * 0.55) : target.x,
             y: isSprayTransfer && bot.perceivedAim ? (bot.perceivedAim.y * 0.45 + target.y * 0.55) : target.y,
-            vx: (target.vx || 0) * 0.45,
-            vy: (target.vy || 0) * 0.45,
+            vx: (target.vx || 0) * initVelGain,
+            vy: (target.vy || 0) * initVelGain,
             lastTime: world.gameTime
         };
     } else {
-        const posAlpha = 1 - Math.exp(-stepDt / (0.045 * lagMult));
-        const velAlpha = 1 - Math.exp(-stepDt / (0.095 * lagMult));
+        const posTau = (isSniper ? 0.020 : 0.045) * lagMult;
+        const velTau = (isSniper ? 0.050 : 0.095) * lagMult;
+        const posAlpha = 1 - Math.exp(-stepDt / posTau);
+        const velAlpha = 1 - Math.exp(-stepDt / velTau);
         bot.perceivedAim.x += (target.x - bot.perceivedAim.x) * posAlpha;
         bot.perceivedAim.y += (target.y - bot.perceivedAim.y) * posAlpha;
         bot.perceivedAim.vx += ((target.vx || 0) - bot.perceivedAim.vx) * velAlpha;
@@ -399,9 +402,11 @@ export function getBotCombatAimPoint(bot, target, dt) {
     const flinchJitter = recentlyFlinched ? 13.5 : 0;
 
     if (isSniper) {
-        const sniperExtraSpread = Math.max(0, (driftMult - 1.0) * 18.0);
-        const sniperJitter = ((bot.isMoving ? 15.0 : 2.6) + flinchJitter) * driftMult + sniperExtraSpread * (0.35 + rnd() * 0.65);
-        bot.aimOffsetAngle = (bot.aimOffsetAngle || 0) + (rnd() - 0.5) * 0.55;
+        // Keep aim point steady on center-mass; committed flick variance is handled in executeAWPTactics()
+        const sniperExtraSpread = Math.max(0, (driftMult - 1.0) * 14.0);
+        const baseSway = bot.isMoving ? 9.5 : 0.9;
+        const sniperJitter = (baseSway + flinchJitter * 0.40) * driftMult + sniperExtraSpread * 0.55;
+        bot.aimOffsetAngle = (bot.aimOffsetAngle || 0) + (rnd() - 0.5) * 0.25;
         return {
             x: predictedBaseX + Math.cos(bot.aimOffsetAngle) * sniperJitter,
             y: predictedBaseY + Math.sin(bot.aimOffsetAngle) * sniperJitter
@@ -572,7 +577,12 @@ export function getMuzzleUnblockStrafeAngle(bot, targetX, targetY) {
     }
     return null;
 }
-
+function stepAWPBallisticTurn(currentAngle, targetAngle, maxSpeed, dt) {
+    const diff = normalizeAngle(targetAngle - currentAngle);
+    const maxStep = Math.max(0.001, maxSpeed * dt);
+    if (Math.abs(diff) <= maxStep) return normalizeAngle(targetAngle);
+    return normalizeAngle(currentAngle + Math.sign(diff) * maxStep);
+}
 export function executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget, aimPoint = null) {
     const sixthSenseCaptured = Boolean(
         activeTarget && !activeTarget.isApocalypseClone &&
@@ -640,6 +650,7 @@ export function executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget,
         bot.isCrouching = false;
         bot.awpBoltActive = false;
         bot.awpCoverSpot = null;
+        bot._awpFlick = null;
 
         const threatPos = resolveAWPThreatPos();
         if (!bot.reloadCoverSpot || Math.hypot(bot.reloadCoverSpot.x - bot.x, bot.reloadCoverSpot.y - bot.y) > 360) {
@@ -669,7 +680,7 @@ export function executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget,
     if (bot.awpBoltTimer > 0) {
         bot.isScoped = false;
         bot.isCrouching = false;
-
+        bot._awpFlick = null;
         const threatPos = resolveAWPThreatPos();
         if (!bot.awpBoltActive || !bot.awpCoverSpot || Math.hypot(bot.awpCoverSpot.x - bot.x, bot.awpCoverSpot.y - bot.y) > 360) {
             bot.awpBoltActive = true;
@@ -730,50 +741,93 @@ export function executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget,
         return true;
     }
 
-    bot.angle = rotateTowardsDamped(bot.angle, aimAngle, 14.0 * awpTurnMult, dt, 10.5 * awpTurnMult);
-    const alignedDiff = Math.abs(normalizeAngle(aimAngle - bot.angle));
-
     const awpEvoCfg = getBotAWPScopeConfig(bot);
     const unscopeDist = awpEvoCfg ? awpEvoCfg.unscopeCloseDist : 240;
     const pistolDist = awpEvoCfg ? awpEvoCfg.pistolSwitchDist : 0;
+    const driftMult = awpDiff.aimDriftMult || 1.0;
 
-    // Close-range rush: evolved AWPer unscopes earlier and may quick-switch to secondary pistol when rushed up close
-    if (distToTarget <= unscopeDist && activeTarget) {
-        bot.isScoped = false;
-        const secClip = bot.secondaryKey ? (bot.clips?.[bot.secondaryKey] || 0) : 0;
-        if (pistolDist > 0 && distToTarget <= pistolDist && secClip > 0 &&
-            (bot.getCurrentClip() <= 0 || alignedDiff >= 0.14 || activeTarget.health <= 55)) {
-            bot.selectSlot(2);
-            return false;
-        }
-        const hasCloseMuzzleClear = hasBotMuzzleShotClearance(bot, fireTargetX, fireTargetY);
-        if (alignedDiff < 0.18 && hasCloseMuzzleClear) {
-            brakeBot(bot, dt);
-            performAttack(bot, fireTargetX, fireTargetY, false);
-        } else if (!hasCloseMuzzleClear) {
-            const unblockAng = getMuzzleUnblockStrafeAngle(bot, fireTargetX, fireTargetY);
-            if (unblockAng !== null) {
-                moveBotWithSliding(bot, unblockAng, 180, dt, false);
-            } else {
-                brakeBot(bot, dt);
+    // Initialize or refresh the committed Pro AWP Flick state for this target
+    if (activeTarget && hasLOS) {
+        const currentArc = Math.abs(normalizeAngle(aimAngle - bot.angle));
+        const lateralSpeed = Math.abs(
+            -(activeTarget.vx || 0) * Math.sin(aimAngle) +
+            (activeTarget.vy || 0) * Math.cos(aimAngle)
+        );
+        const latRatio = Math.min(1.0, lateralSpeed / 210);
+        const flinchPunch = (bot.lastHitBy && !bot.lastHitBy.isDead && (world.gameTime - (bot.lastHitTime || -99) < 0.16))
+            ? 0.011 * driftMult
+            : 0;
+
+        if (!bot._awpFlick || bot._awpFlick.targetId !== activeTarget.id) {
+            const tier = currentArc <= 0.30 ? "MICRO" : (currentArc <= 1.15 ? "FLICK" : "FLANK");
+            const flickSign = normalizeAngle(aimAngle - bot.angle) >= 0 ? 1 : -1;
+
+            // Compute one committed flick error per shot (tight on held micro-flicks, realistic risk on wide flicks)
+            let maxErr = 0.004 * driftMult + flinchPunch;
+            let overshoot = 0;
+            let settleTimer = 0;
+            let phase = "LOCK";
+            let bailCover = null;
+
+            if (tier === "FLICK") {
+                const flickRatio = Math.max(0, Math.min(1, (currentArc - 0.30) / 0.85));
+                maxErr = (0.006 + flickRatio * 0.018 + latRatio * 0.010) * driftMult + flinchPunch;
+                if (currentArc > 0.52) {
+                    phase = "WHIP";
+                    const ovSign = rnd() < 0.60 ? flickSign : -flickSign;
+                    overshoot = ovSign * (0.025 + flickRatio * 0.045) * driftMult;
+                    settleTimer = (0.032 + flickRatio * 0.024) * (awpDiff.reactionMult || 1.0);
+                }
+            } else if (tier === "FLANK") {
+                maxErr = (0.011 + latRatio * 0.012) * driftMult + flinchPunch;
+                // Pro instinct when hard-flanked (>66 deg): bail to close cover if available instead of dying mid-spin
+                if (distToTarget > 130) {
+                    const cov = findTacticalCover(bot, activeTarget.x, activeTarget.y);
+                    const dCov = Math.hypot(cov.x - bot.x, cov.y - bot.y);
+                    if (dCov >= 12 && dCov <= 145 &&
+                        !checkWallCollision(cov.x, cov.y, bot.radius + 1.5) &&
+                        !getMapLineOfSight(cov.x, cov.y, activeTarget.x, activeTarget.y)) {
+                        bailCover = cov;
+                    }
+                }
             }
-        } else {
-            const kiteAng = normalizeAngle(aimAngle + ((bot.counterStrafeDir || 1) * (Math.PI * 0.62)));
-            if (!checkWallCollision(bot.x + Math.cos(kiteAng) * 26, bot.y + Math.sin(kiteAng) * 26, bot.radius)) {
-                moveBotWithSliding(bot, kiteAng, 180, dt, false);
+
+            // Triangular distribution keeps most flicks tight around center while allowing natural pro variance
+            const triRand = (rnd() + rnd() - 1.0);
+            bot._awpFlick = {
+                targetId: activeTarget.id,
+                tier,
+                phase,
+                overshoot,
+                settleTimer,
+                committedErr: triRand * maxErr,
+                trackTimer: 0,
+                bailCover,
+                bailTimer: 0
+            };
+        }
+
+        const flick = bot._awpFlick;
+
+        // Hard-flank survival bail: unscope, snap angle toward flanker, and tuck into nearby cover first
+        if (flick.bailCover) {
+            flick.bailTimer += dt;
+            bot.isScoped = false;
+            bot.isCrouching = false;
+            bot.angle = stepAWPBallisticTurn(bot.angle, aimAngle, 20.0 * awpTurnMult, dt);
+            const dBail = Math.hypot(flick.bailCover.x - bot.x, flick.bailCover.y - bot.y);
+            if (dBail <= 14 || flick.bailTimer >= 0.58) {
+                flick.bailCover = null;
             } else {
-                brakeBot(bot, dt);
+                steerBotToDestination(bot, flick.bailCover.x, flick.bailCover.y, 200, dt, { stopRadius: 10, autoAim: false });
+                return true;
             }
         }
-        return true;
-    }
 
-    if (hasLOS) {
-        bot.awpHoldTimer = 0;
-
-        // Stay evasive and un-scoped while still drawing the AWP (try opposite lateral side before cached cover fallback)
+        // Stay evasive and un-scoped while still drawing the AWP
         if ((bot.equipTimer || 0) > 0) {
             bot.isScoped = false;
+            bot.angle = stepAWPBallisticTurn(bot.angle, aimAngle, 18.0 * awpTurnMult, dt);
             const dir = bot.counterStrafeDir || 1;
             let evadeAng = aimAngle + dir * (Math.PI / 2);
             const oppAng = aimAngle - dir * (Math.PI / 2);
@@ -796,7 +850,66 @@ export function executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget,
             return true;
         }
 
+        // Close-range decision: smart pistol swap when rushed/flanked, point-blank noscope <= 115px, quick-scope 115..unscopeDist
+        const secClip = bot.secondaryKey ? (bot.clips?.[bot.secondaryKey] || 0) : 0;
+        if (distToTarget <= unscopeDist && pistolDist > 0 && distToTarget <= pistolDist && secClip > 0 &&
+            (bot.getCurrentClip() <= 0 || currentArc >= 0.45 || activeTarget.health <= 55)) {
+            bot.isScoped = false;
+            bot._awpFlick = null;
+            bot.selectSlot(2);
+            return false;
+        }
+
+        // Advance two-phase ballistic flick onto desiredShotAngle
+        const desiredShotAngle = normalizeAngle(aimAngle + flick.committedErr);
+        if (flick.phase === "WHIP") {
+            const whipTarget = normalizeAngle(aimAngle + flick.overshoot);
+            bot.angle = stepAWPBallisticTurn(bot.angle, whipTarget, 22.0 * awpTurnMult, dt);
+            if (Math.abs(normalizeAngle(whipTarget - bot.angle)) <= 0.02) {
+                flick.phase = "SETTLE";
+            }
+        } else if (flick.phase === "SETTLE") {
+            flick.settleTimer -= dt;
+            bot.angle = stepAWPBallisticTurn(bot.angle, desiredShotAngle, 15.0 * awpTurnMult, dt);
+            if (flick.settleTimer <= 0 && Math.abs(normalizeAngle(desiredShotAngle - bot.angle)) <= 0.015) {
+                flick.phase = "LOCK";
+            }
+        } else {
+            const snapRate = (flick.tier === "MICRO" ? 26.0 : (flick.tier === "FLANK" ? 23.0 : 20.0)) * awpTurnMult;
+            bot.angle = stepAWPBallisticTurn(bot.angle, desiredShotAngle, snapRate, dt);
+        }
+
+        const shotDiff = Math.abs(normalizeAngle(desiredShotAngle - bot.angle));
         const hasMuzzleClear = hasBotMuzzleShotClearance(bot, fireTargetX, fireTargetY);
+
+        // Point-blank (<= 115px): centered noscope instead of wide 0.18 rad spray-and-pray
+        if (distToTarget <= 115) {
+            bot.isScoped = false;
+            const noscopeGate = Math.max(0.045, Math.min(0.095, Math.atan2(TORSO_RADIUS * 0.78, Math.max(35, distToTarget))));
+            if (!hasMuzzleClear) {
+                const unblockAng = getMuzzleUnblockStrafeAngle(bot, fireTargetX, fireTargetY);
+                if (unblockAng !== null) {
+                    moveBotWithSliding(bot, unblockAng, 180, dt, false);
+                } else {
+                    brakeBot(bot, dt);
+                }
+            } else if (shotDiff <= noscopeGate) {
+                brakeBot(bot, dt);
+                performAttack(bot, fireTargetX, fireTargetY, false);
+                bot._awpFlick = null;
+            } else {
+                const kiteAng = normalizeAngle(aimAngle + ((bot.counterStrafeDir || 1) * (Math.PI * 0.62)));
+                if (!checkWallCollision(bot.x + Math.cos(kiteAng) * 26, bot.y + Math.sin(kiteAng) * 26, bot.radius)) {
+                    moveBotWithSliding(bot, kiteAng, 180, dt, false);
+                } else {
+                    brakeBot(bot, dt);
+                }
+            }
+            return true;
+        }
+
+        bot.awpHoldTimer = 0;
+
         if (!hasMuzzleClear) {
             const unblockAng = getMuzzleUnblockStrafeAngle(bot, fireTargetX, fireTargetY);
             if (unblockAng !== null) {
@@ -806,15 +919,33 @@ export function executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget,
             }
         }
 
-        bot.isScoped = true;
-        bot.scopeLevel = (awpEvoCfg?.scopeZoomPref >= 2 && distToTarget >= 460) ? 2 : 1;
+        // Unscope while whipping a huge turn (> 0.48 rad), then quick-scope as the crosshair closes in
+        if (shotDiff > 0.48) {
+            bot.isScoped = false;
+        } else {
+            bot.isScoped = true;
+            bot.scopeLevel = (awpEvoCfg?.scopeZoomPref >= 2 && distToTarget >= 460) ? 2 : 1;
+        }
         brakeBot(bot, dt);
 
-        if (alignedDiff < 0.11 && !bot.isMoving && hasMuzzleClear) {
+        // Track fast lateral crossers briefly (~110ms) for a clean lead lock instead of panic-firing behind them
+        const isFastLateralCross = lateralSpeed > 155 && distToTarget > 260 && flick.tier !== "MICRO";
+        if (isFastLateralCross && flick.trackTimer < 0.11) {
+            flick.trackTimer += dt;
+            return true;
+        }
+
+        // Hitbox-true fire gate: barrel must arrive on desiredShotAngle + full stop for zero movement inaccuracy
+        const fireGate = Math.max(0.012, Math.min(0.045, Math.atan2(TORSO_RADIUS * 0.55, Math.max(40, distToTarget))));
+        if (flick.phase === "LOCK" && bot.isScoped && !bot.isMoving && shotDiff <= fireGate && hasMuzzleClear) {
             performAttack(bot, fireTargetX, fireTargetY, false);
+            bot._awpFlick = null;
         }
         return true;
     }
+
+    bot._awpFlick = null;
+    bot.angle = rotateTowardsDamped(bot.angle, aimAngle, 14.0 * awpTurnMult, dt, 10.5 * awpTurnMult);
 
     if (bot.lastHeardSound && (world.gameTime - bot.lastHeardSound.time < 1.5)) {
         const sDist = Math.hypot(bot.lastHeardSound.x - bot.x, bot.lastHeardSound.y - bot.y);
