@@ -1951,10 +1951,15 @@ export function updateCTCallerSystem() {
 
     if (!world.ctCallerState || world.ctCallerState.round !== matchState.roundNumber) {
         const initialCaller = electNextCTCaller(ctBots);
+        const tempoRoll = rnd();
+        const roundTempo = tempoRoll < 0.34
+            ? "EARLY_PROBE"
+            : (tempoRoll < 0.68 ? "BALANCED" : "DEEP_CROSSFIRE");
         world.ctCallerState = {
             round: matchState.roundNumber,
             callerId: initialCaller?.id ?? null,
             callerRef: initialCaller || null,
+            roundTempo,
             activeCall: {
                 type: "HOLD_DEFAULT",
                 targetSite: null,
@@ -2291,11 +2296,12 @@ export function updateCTCallerSystem() {
             st.noInfoSince = world.gameTime;
         }
         const silenceSec = world.gameTime - st.noInfoSince;
-        const ctPosture = getActiveCTCall()?.posture || "PASSIVE_HOLD";
-        const probeThreshold = ctPosture === "INFO_PUSH" ? 7.0 : (ctPosture === "PASSIVE_HOLD" ? 14.5 : 11.0);
+        const ctPosture = getActiveCTCall()?.posture || (st.roundTempo === "EARLY_PROBE" ? "INFO_PUSH" : (st.roundTempo === "BALANCED" ? "BALANCED" : "PASSIVE_HOLD"));
+        const probeMinElapsed = ctPosture === "INFO_PUSH" ? 5.5 : (ctPosture === "BALANCED" ? 8.5 : 11.5);
+        const probeThreshold = ctPosture === "INFO_PUSH" ? 4.2 : (ctPosture === "BALANCED" ? 7.5 : 12.0);
 
         let activeProber = ctBots.find(b => b.isCTInfoPushing) || null;
-        if (!activeProber && ctBots.length >= 2 && roundElapsed >= 11.0 && silenceSec >= probeThreshold) {
+        if (!activeProber && ctBots.length >= 2 && roundElapsed >= probeMinElapsed && silenceSec >= probeThreshold) {
             const siteCounts = { A: 0, B: 0, MID: 0 };
             (world.livingCT || []).forEach(c => {
                 if (c && !c.isDead) {
@@ -2303,15 +2309,17 @@ export function updateCTCallerSystem() {
                     if (siteCounts[s] !== undefined) siteCounts[s]++;
                 }
             });
-            // Never leave a bombsite empty: only probe from MID, or from Site B when 2+ CTs cover B
+            // Never leave a bombsite empty: probe from MID, or from Site A / B whenever 2+ CTs hold that site
             const probeCandidates = ctBots.filter(b => {
                 const s = b.assignedCTStrat?.site || "A";
-                if (s !== "MID" && s !== "B") return false;
+                if (s === "A" && siteCounts.A < 2) return false;
                 if (s === "B" && siteCounts.B < 2) return false;
                 if (!b.hasReachedAssignedSite || b.getEquippedKey?.() === "AWP") return false;
                 return world.gameTime >= (b.ctInfoPushCooldown || 0);
             });
-            activeProber = probeCandidates[0] || null;
+            if (probeCandidates.length > 0) {
+                activeProber = probeCandidates[Math.floor(rnd() * probeCandidates.length)];
+            }
         }
 
         const nextDirs = {};
@@ -2426,6 +2434,7 @@ export function updateCTCallerSystem() {
     const holders = offSiteBots.slice(maxRotatorsToPull);
 
     const nextDirs = {};
+    let pinchSideIdx = 0;
 
     // 1. On-site CTs: FALL_BACK_WAIT (solo weak anchor) | UTIL_DELAY + FIRE_SUPPRESS_HOLD (delay & support) | PINCH_SWING
     for (let i = 0; i < onSiteCTs.length; i++) {
@@ -2441,11 +2450,13 @@ export function updateCTCallerSystem() {
                 waitForAllies: true
             };
         } else if (callType === "PINCH_NOW") {
+            const pSide = (pinchSideIdx++ % 2 === 0) ? 1 : -1;
             nextDirs[c.id] = {
                 role: "PINCH_SWING",
                 targetSite: chosenSite,
                 focusPos,
                 enemyCount,
+                pinchSide: pSide,
                 waitForAllies: false
             };
         } else if (callType === "DELAY_AND_SUPPORT") {
@@ -2481,11 +2492,13 @@ export function updateCTCallerSystem() {
         if (chosenSite === "A" || chosenSite === "B") {
             commitCTSiteRotation(rBot, chosenSite, 9.0);
         }
+        const rSide = (pinchSideIdx++ % 2 === 0) ? 1 : -1;
         nextDirs[rBot.id] = {
             role: callType === "PINCH_NOW" ? "PINCH_SWING" : "COLLAPSE_HELP",
             targetSite: chosenSite,
             focusPos,
             enemyCount,
+            pinchSide: rSide,
             waitForAllies: false
         };
     }
@@ -4701,10 +4714,9 @@ export function updateCTRetakeMacro(dt) {
             mainPortal = mainPortal || portals[0];
         }
 
-        // Prong 2 (Flank / Mid Doors Wrap): enabled for 3-5 CTs, or 2 CTs if a non-defuser is already in Mid/flank
+        // Prong 2 (Cross-Portal Split): enabled whenever 2+ CTs retake with enough clock (prevents 2-man single-file door entries)
         const nonDefusers = ctBots.filter(b => b !== defuser);
-        const alreadyHaveFlankBot = nonDefusers.some(b => b.x <= 1780);
-        const allowTwoProngs = ctBots.length >= 3 || (ctBots.length === 2 && alreadyHaveFlankBot);
+        const allowTwoProngs = ctBots.length >= 2 && nonDefusers.length >= 1 && c4State.timer > (defuseDuration + 5.0);
 
         let flankPortal = (!needInitialProngs && !flankBlockedByFire && ctPincerState.prongs?.flank)
             ? ctPincerState.prongs.flank
@@ -4734,7 +4746,9 @@ export function updateCTRetakeMacro(dt) {
     // 2. Assign each CT bot to Prong 1 (Main Pack) or Prong 2 (Flank Pack) and LOCK their assignment (zero mid-walk U-turns)
     const { main: mainPortal, flank: flankPortal } = ctPincerState.prongs;
     const sameGroupMainPortals = portals.filter(p => p.doorGroup === mainPortal.doorGroup);
-    const desiredFlankCount = flankPortal ? (ctBots.length >= 4 ? 2 : 1) : 0;
+    const desiredFlankCount = flankPortal
+        ? Math.min(ctBots.length - 1, Math.max(1, Math.floor(ctBots.length / 2)))
+        : 0;
 
     let currentFlankBots = ctBots.filter(b =>
         b.retakeAssignment &&
