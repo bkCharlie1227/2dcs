@@ -377,12 +377,19 @@ export function findCrossfireSupportAngle(bot, enemyPos, allyPos) {
         const crossfireArc = Math.abs(normalizeAngle(enemyToCandAng - enemyToAllyAng));
 
         let score = baseBonus;
-        score += Math.min(155, crossfireArc * 115);
-        if (effectiveAllyPos && distToAlly < 140) {
-            score -= (140 - distToAlly) * (twinEngage ? 1.4 : 3.0);
+        score += Math.min(185, crossfireArc * 135);
+        if (effectiveAllyPos && distToAlly < 145) {
+            score -= (145 - distToAlly) * (twinEngage ? 2.2 : 3.2);
         }
-        if (effectiveAllyPos && crossfireArc < (28 * Math.PI / 180)) {
-            score -= twinEngage ? 65 : 165;
+        // Hard anti-lineup check: never stand directly behind/in front of a teammate on the same enemy ray
+        if (effectiveAllyPos) {
+            if (crossfireArc < (18 * Math.PI / 180)) {
+                score -= 420;
+            } else if (crossfireArc < (32 * Math.PI / 180)) {
+                score -= twinEngage ? 195 : 240;
+            } else if (crossfireArc >= (52 * Math.PI / 180)) {
+                score += 95;
+            }
         }
         score -= Math.hypot(cand.x - bot.x, cand.y - bot.y) * 0.22;
 
@@ -402,20 +409,35 @@ export function findCrossfireSupportAngle(bot, enemyPos, allyPos) {
             const mate = teammates[i];
             if (mate === bot) continue;
             const dMate = Math.hypot(cand.x - mate.x, cand.y - mate.y);
-            if (dMate < 48) score -= 450;
-            else if (dMate < stackRad) score -= (stackRad - dMate) * (twinEngage ? 1.8 : 3.4);
+            if (dMate < 56) score -= 520;
+            else if (dMate < stackRad) score -= (stackRad - dMate) * (twinEngage ? 2.4 : 3.4);
+
+            // Prevent lining up behind/ahead of any teammate already engaging the same enemy
+            const mateRef = mate.cachedCrossfirePlan || mate._claimedMoveDest || mate;
+            if (Math.hypot(mateRef.x - enemyPos.x, mateRef.y - enemyPos.y) <= 760) {
+                const mateArc = Math.abs(normalizeAngle(
+                    enemyToCandAng - Math.atan2(mateRef.y - enemyPos.y, mateRef.x - enemyPos.x)
+                ));
+                if (mateArc < (18 * Math.PI / 180)) {
+                    score -= 380;
+                } else if (mateArc < (30 * Math.PI / 180)) {
+                    score -= 175;
+                } else if (mateArc >= (52 * Math.PI / 180) && dMate >= 120) {
+                    score += 55;
+                }
+            }
 
             const matePlan = mate.cachedCrossfirePlan;
             if (matePlan && world.gameTime < matePlan.until) {
                 const dPlan = Math.hypot(cand.x - matePlan.x, cand.y - matePlan.y);
-                if (dPlan < 52) score -= 340;
-                else if (dPlan < stackRad + 15) score -= claimPen;
+                if (dPlan < 56) score -= 380;
+                else if (dPlan < stackRad + 20) score -= claimPen;
             }
             const mateClaim = mate._claimedMoveDest;
             if (mateClaim) {
                 const dClaim = Math.hypot(cand.x - mateClaim.x, cand.y - mateClaim.y);
-                if (dClaim < 52) score -= 340;
-                else if (dClaim < stackRad + 15) score -= claimPen;
+                if (dClaim < 56) score -= 380;
+                else if (dClaim < stackRad + 20) score -= claimPen;
             }
         }
 
@@ -517,18 +539,27 @@ export function findMultiAngleSupportPosition(bot, threatX, threatY, teammate, f
             const twinSwing = isBotInTwinEngageContext(bot, { x: threatX, y: threatY });
             const desiredGap = twinSwing ? 92 : 135;
             let score = -Math.abs(offset) * 30 - Math.hypot(worldPt.x - bot.x, worldPt.y - bot.y) * 0.08;
+            const candAngFromThreat = Math.atan2(worldPt.y - threatY, worldPt.x - threatX);
             for (let i = 0; i < teammates.length; i++) {
                 const ally = teammates[i];
                 if (ally === bot) continue;
                 const dAlly = Math.hypot(worldPt.x - ally.x, worldPt.y - ally.y);
-                if (dAlly < 48) score -= 480;
-                else if (dAlly < desiredGap) score -= (desiredGap - dAlly) * (twinSwing ? 2.0 : 3.8);
+                if (dAlly < 54) score -= 520;
+                else if (dAlly < desiredGap) score -= (desiredGap - dAlly) * (twinSwing ? 2.4 : 3.8);
 
                 const allyClaim = ally.cachedSupportPos || ally._claimedMoveDest;
+                const refAlly = allyClaim || ally;
+                if (Math.hypot(refAlly.x - threatX, refAlly.y - threatY) <= 780) {
+                    const rayArc = Math.abs(normalizeAngle(
+                        candAngFromThreat - Math.atan2(refAlly.y - threatY, refAlly.x - threatX)
+                    ));
+                    if (rayArc < (20 * Math.PI / 180)) score -= 360;
+                    else if (rayArc >= (55 * Math.PI / 180)) score += 65;
+                }
                 if (allyClaim) {
                     const dClaim = Math.hypot(worldPt.x - allyClaim.x, worldPt.y - allyClaim.y);
-                    if (dClaim < 48) score -= 380;
-                    else if (dClaim < desiredGap) score -= twinSwing ? 130 : 250;
+                    if (dClaim < 54) score -= 400;
+                    else if (dClaim < desiredGap) score -= twinSwing ? 175 : 260;
                 }
             }
 
@@ -4273,37 +4304,46 @@ export function executeBotLocomotion(bot, intent, ctx, dt) {
     if (!wantsToHoldPosition && !inNarrowSpace && distToGoal > 85 && !bot.isDefusing && bot.executePhase !== "PLANT_LOCK" &&
         getMapLineOfSight(bot.x, bot.y, destinationPos.x, destinationPos.y)) {
         const spreadActive = Boolean(bot.transitSpreadSide && world.gameTime < (bot.transitSpreadSideUntil || 0));
-        const spreadCheckDist = spreadActive ? 68 : 52;
-        const closeSideMate = world.allCharacters.find(other => {
+        const spreadCheckDist = spreadActive ? 115 : 96;
+        const closeLineMate = world.allCharacters.find(other => {
             if (!other || other.isDead || other === bot || other.team !== bot.team) return false;
             const d = Math.hypot(other.x - bot.x, other.y - bot.y);
             if (d <= 8 || d >= spreadCheckDist) return false;
             const angToOther = Math.atan2(other.y - bot.y, other.x - bot.x);
-            return Math.abs(normalizeAngle(angToOther - travelAng)) > 0.45 &&
-                   Math.abs(normalizeAngle(angToOther - travelAng)) < 2.35;
+            const relAng = Math.abs(normalizeAngle(angToOther - travelAng));
+            // Catch both side-by-side crowding (< 68px) AND single-file trailing directly behind an ally (< 115px)
+            return (relAng <= 0.48) || (d < (spreadActive ? 72 : 56) && relAng < 2.35);
         });
 
-        if (closeSideMate) {
+        if (closeLineMate) {
+            const mateAng = Math.atan2(closeLineMate.y - bot.y, closeLineMate.x - bot.x);
+            const relDiff = normalizeAngle(mateAng - travelAng);
             if (!spreadActive) {
-                const mateAng = Math.atan2(closeSideMate.y - bot.y, closeSideMate.x - bot.x);
-                bot.transitSpreadSide = normalizeAngle(mateAng - travelAng) >= 0 ? -1 : 1;
+                bot.transitSpreadSide = Math.abs(relDiff) < 0.14
+                    ? ((bot.id % 2 === 0) ? 1 : -1)
+                    : (relDiff >= 0 ? -1 : 1);
             }
-            bot.transitSpreadSideUntil = world.gameTime + 0.65;
-            const awayPerp = normalizeAngle(travelAng + bot.transitSpreadSide * (Math.PI / 2));
-            const spreadDest = snapToWalkablePos(
-                destinationPos.x + Math.cos(awayPerp) * 38,
-                destinationPos.y + Math.sin(awayPerp) * 38,
-                bot.radius + 4
-            );
-            if (!checkWallCollision(spreadDest.x, spreadDest.y, bot.radius + 4) &&
-                getMapLineOfSight(bot.x, bot.y, spreadDest.x, spreadDest.y)) {
-                destinationPos = spreadDest;
+            bot.transitSpreadSideUntil = world.gameTime + 0.75;
+            const echelonOffset = Math.abs(relDiff) <= 0.48 ? 56 : 42;
+            const trySides = [bot.transitSpreadSide, -bot.transitSpreadSide];
+            for (let sIdx = 0; sIdx < trySides.length; sIdx++) {
+                const awayPerp = normalizeAngle(travelAng + trySides[sIdx] * (Math.PI / 2));
+                const spreadDest = snapToWalkablePos(
+                    destinationPos.x + Math.cos(awayPerp) * echelonOffset,
+                    destinationPos.y + Math.sin(awayPerp) * echelonOffset,
+                    bot.radius + 4
+                );
+                if (!checkWallCollision(spreadDest.x, spreadDest.y, bot.radius + 4) &&
+                    getMapLineOfSight(bot.x, bot.y, spreadDest.x, spreadDest.y)) {
+                    bot.transitSpreadSide = trySides[sIdx];
+                    destinationPos = spreadDest;
+                    break;
+                }
             }
         } else if (!spreadActive) {
             bot.transitSpreadSide = 0;
         }
     }
-
     if ((bot.isHoldingCrossfire || bot.isADPeeking) && desiredLookAngle !== null && desiredLookAngle !== undefined) {
         desiredLookAngle = applyDynamicCrosshairHoldOffset(bot, destinationPos, desiredLookAngle);
     }
