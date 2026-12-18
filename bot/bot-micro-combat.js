@@ -973,19 +973,6 @@ export function executeBotGunplay(bot, activeTarget, aimPoint, distToTarget, dt,
     // Active gunfight: disengage stealth walk so combat strafing & burst-resets run at full speed
     bot.isSilentWalking = false;
 
-    // Compensate for right-hand barrel offset so the straight barrel ray passes dead-center through aimPoint
-    const rawAimAngle = Math.atan2(aimPoint.y - bot.y, aimPoint.x - bot.x);
-    let aimAngle = rawAimAngle;
-    if (bot.getEquippedKey() !== "DUALIES" && distToTarget >= 24) {
-        const mPos = getWeaponMuzzleWorldPos(bot, null, true);
-        const bCos = Math.cos(bot.angle || 0);
-        const bSin = Math.sin(bot.angle || 0);
-        const localMuzzleY = -(mPos.x - bot.x) * bSin + (mPos.y - bot.y) * bCos;
-        if (Math.abs(localMuzzleY) > 0.1) {
-            const ratio = Math.max(-0.45, Math.min(0.45, localMuzzleY / distToTarget));
-            aimAngle = normalizeAngle(rawAimAngle - Math.asin(ratio));
-        }
-    }
     const primaryKey = bot.primaryKey;
     const primaryTotalAmmo = primaryKey ? ((bot.clips?.[primaryKey] || 0) + (bot.reserves?.[primaryKey] || 0)) : 0;
 
@@ -997,8 +984,26 @@ export function executeBotGunplay(bot, activeTarget, aimPoint, distToTarget, dt,
         bot.selectSlot(primaryTotalAmmo > 0 ? 1 : (bot.secondaryKey ? 2 : 3));
         bot.knifeLockTimer = 0;
     }
+
+    // Compensate for right-hand barrel offset so the straight barrel ray passes dead-center through aimPoint
+    const rawAimAngle = Math.atan2(aimPoint.y - bot.y, aimPoint.x - bot.x);
+    const aimDist = Math.hypot(aimPoint.x - bot.x, aimPoint.y - bot.y);
+    const resolveBarrelAimAngle = () => {
+        if (bot.getEquippedKey() === "DUALIES" || aimDist < 24) return rawAimAngle;
+        const mPos = getWeaponMuzzleWorldPos(bot, null, true);
+        const bCos = Math.cos(bot.angle || 0);
+        const bSin = Math.sin(bot.angle || 0);
+        const localMuzzleY = -(mPos.x - bot.x) * bSin + (mPos.y - bot.y) * bCos;
+        if (Math.abs(localMuzzleY) <= 0.1) return rawAimAngle;
+        const ratio = Math.max(-0.45, Math.min(0.45, localMuzzleY / aimDist));
+        return normalizeAngle(rawAimAngle - Math.asin(ratio));
+    };
+
+    let aimAngle = resolveBarrelAimAngle();
     if (bot.getEquippedKey() === "AWP") {
         if (executeAWPTactics(bot, dt, activeTarget, aimAngle, distToTarget, aimPoint)) return;
+        // Recompute if AWP switched to secondary pistol (e.g. close rush or out of ammo)
+        aimAngle = resolveBarrelAimAngle();
     }
     if (handleCombatEmptyClip(bot, activeTarget, distToTarget, aimAngle, dt)) {
         return;
