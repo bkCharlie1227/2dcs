@@ -598,6 +598,12 @@ export function performAttack(attacker, targetX, targetY, isRightClick = false) 
     attacker.tapCount = (attacker.tapCount || 0) + 1;
     attacker.lastShotTime = world.gameTime;
     attacker.tapCooldownDuration = TAP_COOLDOWN_WINDOW;
+    if (wepKey !== "DUALIES") {
+        attacker.stanceProgress = 0;
+        if (attacker.isBot) {
+            attacker._smoothRenderAngle = attacker.angle;
+        }
+    }
     onEvoBotAction(attacker, "SHOT");
 
     // Shots 1-2 (shot 1 for Deagle) are accurate; shots 3+ escalate progressively like a rage/heat meter
