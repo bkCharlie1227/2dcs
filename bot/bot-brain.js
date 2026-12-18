@@ -1152,6 +1152,26 @@ function updateDefensiveLineResponse(bot, watchPos, siteKey, dt) {
 // Offsets crosshair away from the adjacent cover wall: wide (18-26px) against rushes, tight (8-12px) for AWP/lurks
 
 const CT_EXTENDED_INFO_ROUTES = {
+    A: [
+        // 1. Controlled A Short Catwalk info peek (never over-commits into T Spawn)
+        {
+            name: "A_SHORT_CATWALK_INFO",
+            waypoints: [
+                { x: 2038, y: 465 },
+                { x: 1715, y: 542 },
+                { x: 1450, y: 545 }
+            ]
+        },
+        // 2. A Long Ramp info peek with safe pull-back sightline
+        {
+            name: "A_LONG_RAMP_INFO",
+            waypoints: [
+                { x: 1860, y: 180 },
+                { x: 1580, y: 180 },
+                { x: 1410, y: 180 }
+            ]
+        }
+    ],
     B: [
         // 1. Safe inside-site check of Top Maze east exit (never crosses out into Tunnels)
         {
@@ -1205,7 +1225,7 @@ const CT_EXTENDED_INFO_ROUTES = {
 };
 
 function updateCTActiveInfoCheck(bot, siteKey, roundElapsed, dt, callerAuthorized = false) {
-    if (!bot || bot.team !== "CT" || (siteKey !== "B" && siteKey !== "MID")) return null;
+    if (!bot || bot.team !== "CT" || (siteKey !== "A" && siteKey !== "B" && siteKey !== "MID")) return null;
     if (c4State.isPlanted || c4State.isDropped || bot.isAggroPushing || bot.isRoamingPatrol) {
         bot.isCTInfoPushing = false;
         bot.ctInfoPushRoute = null;
@@ -1519,6 +1539,120 @@ function getDynamicPostPlantOffAngle(bot, basePocket, allies, isForwardLurker) {
     return chosen;
 }
 
+// Generates unpredictable wall-covered CT off-angles with cross-round anti-repetition and anti-fire-line spacing
+function getDynamicCTDefensePocket(bot, basePocket, allies, zoneKey) {
+    if (!bot || !basePocket || c4State.isPlanted) return basePocket;
+
+    if (!world.ctRecentHoldSpots) world.ctRecentHoldSpots = [];
+    world.ctRecentHoldSpots = world.ctRecentHoldSpots.filter(s => world.gameTime < s.expiresAt);
+
+    const deathZones = world.tacticalIntel?.deathZones?.CT || [];
+    const tSusSpots = world.teamSuspicionMemory?.T || [];
+    const baseWatchAng = Math.atan2(basePocket.watchY - basePocket.y, basePocket.watchX - basePocket.x);
+
+    const rawCandidates = [{ x: basePocket.x, y: basePocket.y, isBase: true }];
+    for (let c = 0; c < TACTICAL_CORNERS.length; c++) {
+        const tc = TACTICAL_CORNERS[c];
+        if (Math.hypot(tc.x - basePocket.x, tc.y - basePocket.y) <= 185) {
+            const hugged = snapToWallHugPos(tc.x, tc.y, bot.radius, 1.8);
+            rawCandidates.push({ x: hugged.x, y: hugged.y, isCorner: true });
+        }
+    }
+
+    for (let i = 0; i < 12; i++) {
+        const ang = rnd() * Math.PI * 2;
+        const rad = 36 + rnd() * 115;
+        const rx = Math.max(80, Math.min(MAP.width - 80, basePocket.x + Math.cos(ang) * rad));
+        const ry = Math.max(80, Math.min(MAP.height - 80, basePocket.y + Math.sin(ang) * rad));
+        const hugged = snapToWallHugPos(rx, ry, bot.radius, 1.8);
+        rawCandidates.push({ x: hugged.x, y: hugged.y, isCorner: false });
+    }
+
+    let bestResult = null;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < rawCandidates.length; i++) {
+        const candPos = rawCandidates[i];
+        if (checkWallCollision(candPos.x, candPos.y, bot.radius + 1.5)) continue;
+        if (isInsideSmoke(candPos.x, candPos.y, 26)) continue;
+        if (world.firePatches.some(f => f.life > 0.5 && Math.hypot(f.x - candPos.x, f.y - candPos.y) < f.radius + 50)) continue;
+        if (deathZones.some(dz => !dz.cleared && world.gameTime < dz.expiresAt &&
+            Math.hypot(dz.x - candPos.x, dz.y - candPos.y) < 165)) continue;
+        if (!isCTWatchAngleMeaningful(zoneKey, candPos.x, candPos.y, basePocket.watchX, basePocket.watchY)) continue;
+
+        const blockedFromThreat = !getMapLineOfSight(candPos.x, candPos.y, basePocket.watchX, basePocket.watchY);
+        const perpA = baseWatchAng + Math.PI / 2;
+        const perpB = baseWatchAng - Math.PI / 2;
+        const peekCandidates = [
+            { x: candPos.x, y: candPos.y },
+            { x: candPos.x + Math.cos(perpA) * 40, y: candPos.y + Math.sin(perpA) * 40 },
+            { x: candPos.x + Math.cos(perpB) * 40, y: candPos.y + Math.sin(perpB) * 40 },
+            { x: candPos.x + Math.cos(perpA) * 62, y: candPos.y + Math.sin(perpA) * 62 },
+            { x: candPos.x + Math.cos(perpB) * 62, y: candPos.y + Math.sin(perpB) * 62 }
+        ];
+
+        let validPeek = null;
+        for (let pIdx = 0; pIdx < peekCandidates.length; pIdx++) {
+            const pk = snapToWalkablePos(peekCandidates[pIdx].x, peekCandidates[pIdx].y, bot.radius + 3);
+            if (checkWallCollision(pk.x, pk.y, bot.radius + 3)) continue;
+            const stepLen = Math.hypot(pk.x - candPos.x, pk.y - candPos.y);
+            if (stepLen > 74) continue;
+            if (stepLen > 12 && !hasBodyClearance(candPos.x, candPos.y, pk.x, pk.y, bot.radius + 1.5)) continue;
+            if (!getMapLineOfSight(pk.x, pk.y, basePocket.watchX, basePocket.watchY)) continue;
+            validPeek = pk;
+            break;
+        }
+        if (!validPeek) continue;
+
+        let score = (candPos.isBase ? -45 : 28) + (candPos.isCorner ? 35 : 0) + (rnd() - 0.5) * 32;
+        if (blockedFromThreat) score += 95;
+        if (hasWallCoverNearby(candPos.x, candPos.y, 34)) score += 70;
+
+        // Avoid spots T already expects / killed CTs at recently
+        for (let s = 0; s < tSusSpots.length; s++) {
+            const dSus = Math.hypot(candPos.x - tSusSpots[s].x, candPos.y - tSusSpots[s].y);
+            if (dSus < 145) score -= (145 - dSus) * 2.0;
+        }
+        for (let r = 0; r < world.ctRecentHoldSpots.length; r++) {
+            const dHist = Math.hypot(candPos.x - world.ctRecentHoldSpots[r].x, candPos.y - world.ctRecentHoldSpots[r].y);
+            if (dHist < 110) score -= (110 - dHist) * 1.65;
+        }
+
+        // Crossfire reward & hard anti-fire-line penalty against teammates watching the same choke
+        const candFromChokeAng = Math.atan2(candPos.y - basePocket.watchY, candPos.x - basePocket.watchX);
+        for (let a = 0; a < allies.length; a++) {
+            const allyAnchor = getAllyHoldAnchor(allies[a]);
+            if (!allyAnchor) continue;
+            const dAlly = Math.hypot(candPos.x - allyAnchor.x, candPos.y - allyAnchor.y);
+            if (dAlly < 160) score -= (160 - dAlly) * 3.4;
+            if (Math.hypot(allyAnchor.x - basePocket.watchX, allyAnchor.y - basePocket.watchY) <= 680) {
+                const allyFromChokeAng = Math.atan2(allyAnchor.y - basePocket.watchY, allyAnchor.x - basePocket.watchX);
+                const arc = Math.abs(normalizeAngle(candFromChokeAng - allyFromChokeAng));
+                if (arc < (22 * Math.PI / 180)) score -= 420;
+                else if (arc >= (48 * Math.PI / 180)) score += 115;
+            }
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestResult = {
+                ...basePocket,
+                x: candPos.x,
+                y: candPos.y,
+                peekX: validPeek.x,
+                peekY: validPeek.y
+            };
+        }
+    }
+
+    const chosen = bestResult || basePocket;
+    world.ctRecentHoldSpots.push({ x: chosen.x, y: chosen.y, expiresAt: world.gameTime + 135.0 });
+    if (world.ctRecentHoldSpots.length > 18) {
+        world.ctRecentHoldSpots.shift();
+    }
+    return chosen;
+}
+
 function updateAreaControlZone(bot, zoneKey, dt, zoneTable = AREA_CONTROL_ZONES) {
     const zone = zoneTable[zoneKey] || zoneTable.A || AREA_CONTROL_ZONES.A;
     if (!zone || !zone.pockets || zone.pockets.length === 0) return null;
@@ -1557,9 +1691,30 @@ function updateAreaControlZone(bot, zoneKey, dt, zoneTable = AREA_CONTROL_ZONES)
     const zoneRefPt = c4State.isPlanted
         ? { x: c4State.plantX, y: c4State.plantY }
         : (zone.pockets[0] || { x: bot.x, y: bot.y });
+    const extraCTDefensePockets = (!isPostPlantPassive && teamName === "CT" && !c4State.isPlanted)
+        ? (zoneKey === "A"
+            ? [
+                { id: "CT_A_LONG_CLOSE_BAIT", x: 1845, y: 120, peekX: 1845, peekY: 175, watchX: 1410, watchY: 180, laneGroup: "A_LONG_SHALLOW", weight: 28 },
+                { id: "CT_A_PILLAR_CROSS", x: 2125, y: 145, peekX: 2085, peekY: 165, watchX: 1810, watchY: 180, laneGroup: "A_LONG_DEEP", weight: 30 },
+                { id: "CT_A_SHORT_OFF_EAST", x: 2145, y: 390, peekX: 2095, peekY: 420, watchX: 2038, watchY: 542, laneGroup: "A_SHORT_CROSS", weight: 30 },
+                { id: "CT_A_RAMP_HIGH_CROSS", x: 2225, y: 315, peekX: 2180, peekY: 315, watchX: 1960, watchY: 440, laneGroup: "A_SITE_CROSS", weight: 28 }
+            ]
+            : (zoneKey === "B"
+                ? [
+                    { id: "CT_B_NORTH_OFF_CROSS", x: 2150, y: 1495, peekX: 2130, peekY: 1545, watchX: 2040, watchY: 1561, laneGroup: "B_TOP_CROSS", weight: 30 },
+                    { id: "CT_B_SW_BOX_BAIT", x: 2285, y: 1805, peekX: 2235, peekY: 1775, watchX: 2050, watchY: 1712, laneGroup: "B_MID_CROSS", weight: 30 },
+                    { id: "CT_B_DEEP_CUBBY_CROSS", x: 2475, y: 1895, peekX: 2425, peekY: 1860, watchX: 2050, watchY: 1866, laneGroup: "B_BOT_CROSS", weight: 30 },
+                    { id: "CT_B_EAST_MID_OFF", x: 2464, y: 1665, peekX: 2415, peekY: 1675, watchX: 2050, watchY: 1712, laneGroup: "B_EAST_CROSS", weight: 28 }
+                ]
+                : [
+                    { id: "CT_MID_BUNKER_OFF", x: 1515, y: 980, peekX: 1475, peekY: 1020, watchX: 1290, watchY: 1080, laneGroup: "MID_NORTH", weight: 28 },
+                    { id: "CT_MID_SOUTH_CROSS", x: 1565, y: 1265, peekX: 1525, peekY: 1235, watchX: 1290, watchY: 1080, laneGroup: "MID_SOUTH", weight: 28 },
+                    { id: "CT_MID_CONNECTOR_OFF", x: 1720, y: 1375, peekX: 1720, peekY: 1425, watchX: 1733, watchY: 1540, laneGroup: "MID_CONN", weight: 26 }
+                ]))
+        : [];
     const discoveredLimit = (teamName === "CT" && c4State.isPlanted) ? 3 : 2;
     const discoveredPockets = getDiscoveredZonePockets(bot, zoneRefPt.x, zoneRefPt.y, 520, discoveredLimit);
-    const candidatePockets = [...zone.pockets, ...extraPostPlantPockets, ...discoveredPockets];
+    const candidatePockets = [...zone.pockets, ...extraPostPlantPockets, ...extraCTDefensePockets, ...discoveredPockets];
     const postPlantEvoCfg = isPostPlantPassive ? getEffectivePostPlantConfig() : null;
 
     // Rank post-plant Ts: AWPers & Rank-0 anchor close to C4; Rank 1-2 can take forward/cross-angle pivot spots (<= 720px)
@@ -1705,6 +1860,18 @@ function updateAreaControlZone(bot, zoneKey, dt, zoneTable = AREA_CONTROL_ZONES)
                     const sameRoomAnchor = getMapLineOfSight(snapped.x, snapped.y, allyAnchor.x, allyAnchor.y);
                     if (p.id === allyAnchor.id || (dAnchor < 175 && sameRoomAnchor) || dAnchor < 115) {
                         score -= 700;
+                    }
+                    // Anti-fire-line check: penalize sitting collinearly behind/ahead of a teammate from the incoming choke
+                    if (teamName === "CT" && !c4State.isPlanted && dAnchor < 460 &&
+                        Math.hypot(allyAnchor.x - p.watchX, allyAnchor.y - p.watchY) <= 680) {
+                        const myRay = Math.atan2(snapped.y - p.watchY, snapped.x - p.watchX);
+                        const allyRay = Math.atan2(allyAnchor.y - p.watchY, allyAnchor.x - p.watchX);
+                        const rayArc = Math.abs(normalizeAngle(myRay - allyRay));
+                        if (rayArc < (22 * Math.PI / 180)) {
+                            score -= 520;
+                        } else if (rayArc >= (48 * Math.PI / 180)) {
+                            score += 125;
+                        }
                     }
                 }
 
@@ -1907,14 +2074,16 @@ function updateAreaControlZone(bot, zoneKey, dt, zoneTable = AREA_CONTROL_ZONES)
         const rawPocket = pickBestPocket(prevId);
         const chosenPocket = isPostPlantPassive
             ? getDynamicPostPlantOffAngle(bot, rawPocket, allies, isForwardMazeLurker)
-            : rawPocket;
+            : (teamName === "CT" && !c4State.isPlanted
+                ? getDynamicCTDefensePocket(bot, rawPocket, allies, zoneKey)
+                : rawPocket);
         bot.lastKillRepositionCount = bot.kills || 0;
         const roleGeneForHold = getBotRoleGenes(bot);
         const anchorRepoShift = (roleGeneForHold && Number.isFinite(roleGeneForHold.repositionDelta)) ? roleGeneForHold.repositionDelta : 0;
         const postPlantBaseSec = postPlantEvoCfg?.repositionSec || 7.5;
         const holdDuration = isPostPlantPassive
             ? Math.max(3.8, postPlantBaseSec + anchorRepoShift + (rnd() - 0.35) * 2.6)
-            : (isPassiveHoldMode ? Math.max(5.5, 8.5 + anchorRepoShift + rnd() * 4.5) : (3.2 + rnd() * 2.0));
+            : (isPassiveHoldMode ? Math.max(4.5, 6.0 + anchorRepoShift + rnd() * 3.0) : (3.2 + rnd() * 2.0));
         bot.areaControlState = {
             zoneKey,
             pocket: chosenPocket,
@@ -8021,7 +8190,7 @@ export function updateBotAI(bot, dt) {
                 desiredLookAngle = pinchCross.lookAngle;
                 wantsToHoldPosition = false;
             } else {
-                destinationPos = findMultiAngleSupportPosition(bot, focus.x, focus.y, pinchMate || bot, (bot.id % 2 === 0 ? 1 : -1));
+                destinationPos = findMultiAngleSupportPosition(bot, focus.x, focus.y, pinchMate || bot, activeCallerDir.pinchSide || (bot.id % 2 === 0 ? 1 : -1));
                 desiredLookAngle = Math.atan2(focus.y - bot.y, focus.x - bot.x);
             }
         } else if (role === "COLLAPSE_HELP" && focus) {
@@ -8053,7 +8222,7 @@ export function updateBotAI(bot, dt) {
                 const colCross = findCrossfireSupportAngle(bot, focus, colMate);
                 const rawCol = colCross
                     ? { x: colCross.x, y: colCross.y }
-                    : findMultiAngleSupportPosition(bot, focus.x, focus.y, colMate || bot, (bot.id % 2 === 0 ? 1 : -1));
+                    : findMultiAngleSupportPosition(bot, focus.x, focus.y, colMate || bot, activeCallerDir.pinchSide || (bot.id % 2 === 0 ? 1 : -1));
                 destinationPos = snapToWallHugPos(rawCol.x, rawCol.y, bot.radius, 1.8);
                 desiredLookAngle = colCross
                     ? colCross.lookAngle
